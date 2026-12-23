@@ -68,7 +68,7 @@ static inline bool roomcut_ring_init(RoomcutRingHeader* h, uint32_t capacityFram
     h->capacityFrames = capacityFrames;
     h->channels       = channels;
     h->sampleRate     = sampleRate;
-    h->_pad0          = 0u;
+    h->writeFrames    = 0u;
     h->writeIndex     = 0u;
     h->hostTimeAtWrite= 0u;
     h->readIndex      = 0u;
@@ -145,7 +145,9 @@ static inline uint32_t roomcut_ring_write(RoomcutRingHeader* h, const roomcut_sa
         memcpy(base, src + (size_t)first * ch, (size_t)(frames - first) * ch * sizeof(roomcut_sample_t));
     }
 
-    h->hostTimeAtWrite = hostTime;
+    /* Read by the consumer to place itself between two writes (RingPacer). */
+    __atomic_store_n(&h->writeFrames, frames, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->hostTimeAtWrite, hostTime, __ATOMIC_RELAXED);
     __atomic_store_n(&h->writeIndex, w + frames, __ATOMIC_RELEASE);  /* publish */
     return frames;
 }
@@ -186,6 +188,18 @@ static inline uint32_t roomcut_ring_read(RoomcutRingHeader* h, roomcut_sample_t*
 
     __atomic_store_n(&h->readIndex, r + toRead, __ATOMIC_RELEASE);  /* free space */
     return toRead;
+}
+
+/*
+ * Consumer side: drop the oldest `frames` unread (all of them at most). Used to
+ * discard a backlog that would otherwise stay as delay.
+ */
+static inline void roomcut_ring_skip(RoomcutRingHeader* h, uint32_t frames)
+{
+    uint64_t w = __atomic_load_n(&h->writeIndex, __ATOMIC_ACQUIRE);
+    uint64_t r = __atomic_load_n(&h->readIndex,  __ATOMIC_RELAXED); /* consumer owns it */
+    uint32_t avail = (uint32_t)(w - r);
+    __atomic_store_n(&h->readIndex, r + (frames < avail ? frames : avail), __ATOMIC_RELEASE);
 }
 
 #endif /* ROOMCUT_RING_H */

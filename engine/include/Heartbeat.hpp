@@ -35,10 +35,14 @@ kern_return_t heartbeatProbe(mach_port_t peerHealthPort,
 // and the echoed sequence to the request's reply port. `availableRates`/`count`
 // (optional) carry the real output device's supported rates so the driver can
 // correct its nominal rate after a live device switch (capped at ROOMCUT_MAX_RATES).
+// `clockAdjustPpb` steers the driver's clock; `latencyUs` is the delay from the
+// virtual device to the speaker (0 = not known).
 kern_return_t heartbeatRespond(const RoomcutHealthRequest& request,
                                uint32_t state,
                                const uint32_t* availableRates = nullptr,
-                               uint32_t availableRateCount = 0);
+                               uint32_t availableRateCount = 0,
+                               int32_t clockAdjustPpb = 0,
+                               uint32_t latencyUs = 0);
 
 // Convenience for the responder: block up to `timeoutMs` to receive one
 // HEALTH_CHECK on `healthPort` into `outRequest`. Returns MACH_RCV_TIMED_OUT if

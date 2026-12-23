@@ -21,6 +21,8 @@ chown -R root:wheel "${HAL_DRIVER}" "${INSTALL_ROOT}" "${PLIST}" 2>/dev/null || 
 chmod 0644 "${PLIST}" 2>/dev/null || true
 chmod 0755 "${BIN_DIR}"/* 2>/dev/null || true
 mkdir -p "${LOG_DIR}" && chown root:wheel "${LOG_DIR}" 2>/dev/null || true
+# Readable by the user so diagnostics can copy the engine logs.
+chmod 0755 "${LOG_DIR}" 2>/dev/null || true
 
 # Defensive: pkg payloads are normally NOT quarantined, but strip it anyway so an
 # ad-hoc-signed driver/app is never gated by Gatekeeper.

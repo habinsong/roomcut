@@ -72,7 +72,7 @@ struct InspectTab: View {
             RoomcutSection(L("Format", "Format", "フォーマット", "Format", "Format")) {
                 RoomcutRow(L("샘플레이트", "Sample Rate", "サンプルレート", "Fréquence d'échantillonnage", "Abtastrate"),
                            systemImage: "dot.radiowaves.left.and.right") {
-                    valueText(model.audioFormat.map { "\(Int($0.sampleRate / 1000)) kHz" } ?? "—",
+                    valueText(model.audioFormat.map { String(format: "%g kHz", $0.sampleRate / 1000) } ?? "—",
                               tint: model.audioFormat == nil ? .secondary : RoomcutTokens.blue(scheme))
                 }
                 RoomcutDivider()

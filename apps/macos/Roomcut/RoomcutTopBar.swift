@@ -24,7 +24,7 @@ struct TopBar: View {
     // through the engine), OFF when it's fully out of the path.
     private var isOn: Bool { model.roomcutIsDefault }
     private var deviceName: String {
-        model.outputDevices.first { $0.uid == model.selectedDeviceUID }?.name ?? "출력 장치"
+        model.outputDevices.first { $0.uid == model.selectedDeviceUID }?.name ?? L("출력 장치", "Output Device", "出力デバイス", "Périphérique de sortie", "Ausgabegerät")
     }
     private var dotColor: Color {
         if !model.status.reachable { return RoomcutTokens.red }
@@ -62,7 +62,7 @@ struct TopBar: View {
             .fixedSize()
             .focusable(false)
             .disabled(!model.status.reachable)
-            .accessibilityLabel("출력 장치, 현재 \(deviceName)")
+            .accessibilityLabel(L("출력 장치, 현재 \(deviceName)", "Output device, currently \(deviceName)", "出力デバイス、現在 \(deviceName)", "Périphérique de sortie, actuellement \(deviceName)", "Ausgabegerät, aktuell \(deviceName)"))
             .offset(y: -chromeControlLift)
 
             WindowDragHandle()
@@ -85,8 +85,8 @@ struct TopBar: View {
             .buttonStyle(PressGlassButtonStyle())
             .focusable(false)
             .disabled(!model.status.reachable)
-            .accessibilityLabel("Roomcut 전원")
-            .accessibilityValue(isOn ? "켜짐" : "꺼짐")
+            .accessibilityLabel(L("Roomcut 전원", "Roomcut power", "Roomcut 電源", "Alimentation Roomcut", "Roomcut ein/aus"))
+            .accessibilityValue(isOn ? L("켜짐", "On", "オン", "Activé", "Ein") : L("꺼짐", "Off", "オフ", "Désactivé", "Aus"))
             .offset(y: -chromeControlLift)
         }
         .frame(height: 32)

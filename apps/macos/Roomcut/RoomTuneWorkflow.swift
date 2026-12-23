@@ -27,10 +27,16 @@ public final class RoomTuneWorkflow: ObservableObject {
     private var task: Task<Void, Never>?
     private var meterTask: Task<Void, Never>?
     public var isBusy: Bool { task != nil }
-    private enum Failure: String, Error, LocalizedError {
-        case permission = "마이크 권한이 필요합니다 (시스템 설정 › 개인정보 보호 › 마이크)"
-        case bypass = "Roomcut 처리를 우회하지 못했습니다"
-        var errorDescription: String? { rawValue }
+    private enum Failure: Error, LocalizedError {
+        case permission, bypass
+        var errorDescription: String? {
+            switch self {
+            case .permission:
+                return L("마이크 권한이 필요합니다 (시스템 설정 › 개인정보 보호 › 마이크)", "Microphone access is required (System Settings › Privacy & Security › Microphone)", "マイクへのアクセス許可が必要です（システム設定 › プライバシーとセキュリティ › マイク）", "L'accès au micro est requis (Réglages Système › Confidentialité et sécurité › Microphone)", "Mikrofonzugriff erforderlich (Systemeinstellungen › Datenschutz & Sicherheit › Mikrofon)")
+            case .bypass:
+                return L("Roomcut 처리를 우회하지 못했습니다", "Couldn't bypass Roomcut", "Roomcut の処理をバイパスできませんでした", "Impossible de contourner Roomcut", "Roomcut konnte nicht umgangen werden")
+            }
+        }
     }
 
     public init(audio: RoomTuneAudio) {
@@ -81,7 +87,7 @@ public final class RoomTuneWorkflow: ObservableObject {
                 // for it before releasing the audio/engine state to another run.
                 restored = await Task { @MainActor in await onFinish() }.value
             }
-            if !restored { terminal = .failed("Roomcut 처리 상태를 복구하지 못했습니다") }
+            if !restored { terminal = .failed(L("Roomcut 처리 상태를 복구하지 못했습니다", "Couldn't restore Roomcut processing", "Roomcut の処理状態を復元できませんでした", "Impossible de rétablir le traitement Roomcut", "Die Roomcut-Verarbeitung konnte nicht wiederhergestellt werden")) }
             else if Task.isCancelled { terminal = .idle }
             task = nil
             if terminal == .done { result = RoomTuneAnalysis.analyze(responses: responses, strength: strength) }

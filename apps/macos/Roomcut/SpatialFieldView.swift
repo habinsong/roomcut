@@ -28,6 +28,11 @@ struct SpatialFieldView: View {
             yaw: headYaw, tracking: tracking, dark: scheme == .dark)
     }
 
+    private var outputName: String {
+        headphone ? L("Headphone", "Headphone", "ヘッドフォン", "Casque", "Kopfhörer")
+                  : L("Speaker", "Speaker", "スピーカー", "Haut-parleur", "Lautsprecher")
+    }
+
     private var layoutName: String {
         if surroundType >= 2 { return headphone ? (surroundType >= 3 ? "7.1" : "5.1") : "Wide" }
         return ambience ? "Ambience" : L("스테레오", "Stereo", "ステレオ", "Stéréo", "Stereo")
@@ -44,7 +49,7 @@ struct SpatialFieldView: View {
             HStack(spacing: 6) {
                 Image(systemName: headphone ? "headphones" : "hifispeaker.2")
                     .foregroundStyle(.secondary)
-                Text(headphone ? "Headphone" : "Speaker")
+                Text(outputName)
                 Text("·").foregroundStyle(.secondary)
                 Text(layoutName).foregroundStyle(accent)
                 Spacer(minLength: 0)
@@ -73,14 +78,16 @@ struct SpatialFieldView: View {
     }
 
     private var accessibilitySummary: String {
-        var values = [headphone ? "Headphone" : "Speaker", layoutName, roomName,
-                      "Space \(Int(width / 2)), Center \(Int(center / 2)), Damping \(Int(room / 2))",
-                      "Balance \(Int(balance * 100))"]
+        var values = [outputName, layoutName, roomName,
+                      "\(L("Space", "Space", "空間", "Espace", "Raum")) \(Int(width / 2))",
+                      "\(L("Center", "Center", "センター", "Centre", "Mitte")) \(Int(center / 2))",
+                      "\(L("Damping", "Damping", "ダンピング", "Amortissement", "Dämpfung")) \(Int(room / 2))",
+                      "\(L("Balance", "Balance", "バランス", "Balance", "Balance")) \(Int(balance * 100))"]
         if settings.cross > 0 { values.append("\(headphone ? "Crossfeed" : "Crosstalk 3D") \(Int(crossfeed))") }
-        if settings.roomIndex > 0 { values.append("Room Amount \(settings.automaticRoom ? 50 : Int(roomAmount))") }
-        if headphone && settings.upmix { values.append("Center Width \(Int(centerWidth))") }
-        if settings.upmix { values.append("Surround Depth \(Int(surroundDepth))") }
-        if headphone && tracking { values.append("Head Tracking \(Int(headYaw))°") }
+        if settings.roomIndex > 0 { values.append("\(L("Room Amount", "Room Amount", "ルーム量", "Niveau de salle", "Raumanteil")) \(settings.automaticRoom ? 50 : Int(roomAmount))") }
+        if headphone && settings.upmix { values.append("\(L("Center Width", "Center Width", "センター幅", "Largeur centrale", "Center-Breite")) \(Int(centerWidth))") }
+        if settings.upmix { values.append("\(L("Surround Depth", "Surround Depth", "サラウンド深度", "Profondeur surround", "Surround-Tiefe")) \(Int(surroundDepth))") }
+        if headphone && tracking { values.append("\(L("Head Tracking", "Head Tracking", "ヘッドトラッキング", "Suivi de tête", "Kopfverfolgung")) \(Int(headYaw))°") }
         return values.joined(separator: ", ")
     }
 }

@@ -280,7 +280,7 @@ public final class RoomcutViewModel: ObservableObject {
             if audioFormat != nil { audioFormat = nil }
             if !deviceFormatOptions.isEmpty { deviceFormatOptions = [] }
             if analysis != nil { analysis = nil }
-            setErrorBanner("연결 끊김")
+            setErrorBanner(L("연결 끊김", "Disconnected", "接続が切れています", "Déconnecté", "Getrennt"))
             comparison.failed()
             return
         }
@@ -352,7 +352,7 @@ public final class RoomcutViewModel: ObservableObject {
                 guard poller.isCurrent(cycle) else { return }
                 paramsReadFailed = true
                 paramsRetryAfter = Date().addingTimeInterval(0.5)
-                setErrorBanner("엔진 값을 불러오지 못했습니다")
+                setErrorBanner(L("엔진 값을 불러오지 못했습니다", "Couldn't read the engine settings", "エンジンの設定を読み込めませんでした", "Impossible de lire les réglages du moteur", "Die Engine-Einstellungen konnten nicht gelesen werden"))
             }
         } else { clearErrorBanner() }
 
@@ -450,7 +450,7 @@ public final class RoomcutViewModel: ObservableObject {
                 if unchanged { editor.commitEdit() }
                 setActivePreset(savedName: value.savedPresetName, builtinId: value.builtinPresetID)
                 writeErrorActive = true
-                errorBanner = "엔진 값을 다시 불러왔습니다"
+                errorBanner = L("엔진 값을 다시 불러왔습니다", "Reloaded the engine settings", "エンジンの設定を再読み込みしました", "Réglages du moteur rechargés", "Engine-Einstellungen neu geladen")
             }
             acceptComparison(read.comparison)
             lastSeenPresetId = read.comparison?.presetID ?? readStatus.presetId
@@ -458,7 +458,7 @@ public final class RoomcutViewModel: ObservableObject {
         } catch {
             guard writer.isCurrent(id) else { return }
             writeErrorActive = true
-            errorBanner = "엔진 값을 다시 불러오지 못했습니다"
+            errorBanner = L("엔진 값을 다시 불러오지 못했습니다", "Couldn't reload the engine settings", "エンジンの設定を再読み込みできませんでした", "Impossible de recharger les réglages du moteur", "Die Engine-Einstellungen konnten nicht neu geladen werden")
             comparison.failed()
         }
     }
@@ -467,7 +467,9 @@ public final class RoomcutViewModel: ObservableObject {
 
     func ensureSpatialAvailable() -> Bool {
         guard spatialAvailable else {
-            errorBanner = status.reachable ? "현재 엔진이 Spatial을 지원하지 않습니다" : "연결 끊김"
+            errorBanner = status.reachable
+                ? L("현재 엔진이 Spatial을 지원하지 않습니다", "This engine does not support Spatial", "現在のエンジンは Spatial に対応していません", "Ce moteur ne prend pas en charge Spatial", "Diese Engine unterstützt Spatial nicht")
+                : L("연결 끊김", "Disconnected", "接続が切れています", "Déconnecté", "Getrennt")
             return false
         }
         return true

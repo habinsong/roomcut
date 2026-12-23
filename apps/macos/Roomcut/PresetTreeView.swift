@@ -140,6 +140,10 @@ struct PresetTreeView: View {
                     in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture { model.applyPickerSelection(preset.id) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(preset.name)
+        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.applyPickerSelection(preset.id) }
         .padding(.horizontal, 6)
     }
 
@@ -169,6 +173,15 @@ struct PresetTreeView: View {
                     in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture { model.applySavedPreset(preset) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(preset.name)
+        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.applySavedPreset(preset) }
+        .accessibilityActions {
+            if folder == "My Presets" {
+                Button(L("삭제", "Delete", "削除", "Supprimer", "Löschen")) { model.deleteSavedPreset(preset) }
+            }
+        }
         .padding(.horizontal, 6)
     }
 }

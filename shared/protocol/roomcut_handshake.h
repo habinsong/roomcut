@@ -129,6 +129,13 @@ typedef struct {
      * driver that doesn't read them still parses state correctly. 0 = none. */
     uint32_t          availableRateCount;
     uint32_t          availableRates[ROOMCUT_MAX_RATES];
+    /* Appended after the rates: a driver reads these only when msgh_size covers
+     * the whole struct, so either side may be the older one.
+     * clockAdjustPpb steers the virtual device's clock to the real output
+     * device's (positive = run faster). latencyUs is the delay from the virtual
+     * device to the speaker; 0 = not known. */
+    int32_t           clockAdjustPpb;
+    uint32_t          latencyUs;
 } RoomcutHealthReply;
 
 typedef union {

@@ -37,21 +37,21 @@ private final class RoomTuneAudioHardware: RoomTuneTransport {
     private var buffer: AVAudioPCMBuffer?
 
     func prepare(deviceID: String, url: URL) throws {
-        guard let device = AVCaptureDevice(uniqueID: deviceID) else { throw RoomTuneAudioFailure("마이크 연결을 확인하세요") }
-        guard let buffer = RoomTuneSweep.makeBuffer() else { throw RoomTuneAudioFailure("테스트음 생성 실패") }
+        guard let device = AVCaptureDevice(uniqueID: deviceID) else { throw RoomTuneAudioFailure(L("마이크 연결을 확인하세요", "Check the microphone connection", "マイクの接続を確認してください", "Vérifiez la connexion du micro", "Mikrofonverbindung prüfen")) }
+        guard let buffer = RoomTuneSweep.makeBuffer() else { throw RoomTuneAudioFailure(L("테스트음 생성 실패", "Couldn't create the test tone", "テスト音を生成できませんでした", "Impossible de créer le signal test", "Testton konnte nicht erzeugt werden")) }
         do { try recorder.start(device: device, to: url) }
-        catch { throw RoomTuneAudioFailure("녹음 시작 실패: \(error.localizedDescription)") }
+        catch { throw RoomTuneAudioFailure(L("녹음 시작 실패: \(error.localizedDescription)", "Recording failed to start: \(error.localizedDescription)", "録音を開始できませんでした: \(error.localizedDescription)", "Échec du démarrage de l'enregistrement : \(error.localizedDescription)", "Aufnahme konnte nicht gestartet werden: \(error.localizedDescription)")) }
         if !attached {
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: buffer.format)
             attached = true
         }
         do { try engine.start() }
-        catch { throw RoomTuneAudioFailure("오디오 엔진 시작 실패: \(error.localizedDescription)") }
+        catch { throw RoomTuneAudioFailure(L("오디오 엔진 시작 실패: \(error.localizedDescription)", "Audio engine failed to start: \(error.localizedDescription)", "オーディオエンジンを開始できませんでした: \(error.localizedDescription)", "Échec du démarrage du moteur audio : \(error.localizedDescription)", "Audio-Engine konnte nicht gestartet werden: \(error.localizedDescription)")) }
         self.buffer = buffer
     }
     func play(completion: @escaping () -> Void) throws {
-        guard let buffer else { throw RoomTuneAudioFailure("테스트음 생성 실패") }
+        guard let buffer else { throw RoomTuneAudioFailure(L("테스트음 생성 실패", "Couldn't create the test tone", "テスト音を生成できませんでした", "Impossible de créer le signal test", "Testton konnte nicht erzeugt werden")) }
         player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in completion() }
         player.play()
     }

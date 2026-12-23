@@ -14,12 +14,12 @@ CONFIG="${1:-release}"
 # Swift is older and cannot compile these paths — require Xcode 26 unless the
 # caller already set a 26+ DEVELOPER_DIR.
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
-  CUR_SDK="$(xcrun --show-sdk-version 2>/dev/null || echo 0)"
+  CUR_SDK="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo 0)"
   if [[ "${CUR_SDK%%.*}" -lt 26 ]]; then
     if [[ -d "/Applications/Xcode.app/Contents/Developer" ]] \
-       && [[ "$(DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun --show-sdk-version 2>/dev/null | cut -d. -f1)" -ge 26 ]]; then
+       && [[ "$(DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun --sdk macosx --show-sdk-version 2>/dev/null | cut -d. -f1)" -ge 26 ]]; then
       export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-      echo "build-app: using Xcode SDK $(xcrun --show-sdk-version) (Liquid Glass)"
+      echo "build-app: using Xcode SDK $(xcrun --sdk macosx --show-sdk-version) (Liquid Glass)"
     else
       echo "build-app: ERROR — need a macOS 26+ SDK (Xcode 26) for the Liquid Glass build." >&2
       echo "  Active SDK is ${CUR_SDK}. Install Xcode 26 or set DEVELOPER_DIR to a 26+ toolchain." >&2

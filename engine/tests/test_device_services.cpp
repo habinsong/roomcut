@@ -1,5 +1,6 @@
 #include "DeviceWatcher.hpp"
 #include "VolumeController.hpp"
+#include "roomcut_volume.h"
 #include <Block.h>
 #include <algorithm>
 #include <atomic>
@@ -179,9 +180,12 @@ static void volumeEventsAndFallback() {
         failReads = true; volume.poll(); failReads = false;
         CHECK(output(20) == 0.3f, "read error does not jump to full volume");
         volume.setTarget(21);
-        CHECK(std::fabs(volume.renderGain() - 0.54f) < 1e-6, "fixed-volume output receives digital fallback with boost");
+        CHECK(std::fabs(volume.renderGain() - roomcut_volume_gain(0.3f) * 1.8f) < 1e-6,
+              "fixed-volume output receives digital fallback with boost");
         setSource(10, 0.25f); late->fire();
-        CHECK(std::fabs(volume.renderGain() - 0.45f) < 1e-6 && output(20) == 0.3f, "new target does not write the old device");
+        // macOS's curve: a quarter of the slider is -32 dB of the 64 dB range.
+        CHECK(std::fabs(volume.renderGain() - 0.02511886f * 1.8f) < 1e-6 && output(20) == 0.3f,
+              "new target does not write the old device");
         volume.setTarget(20); volume.setSource(11);
         CHECK(output(20) == 0.7f, "source replacement applies its current level");
         setSource(10, 0.1f); late->fire();

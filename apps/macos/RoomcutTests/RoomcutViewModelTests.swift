@@ -4,6 +4,10 @@ import RoomcutPresentationCore
 
 @MainActor
 final class RoomcutViewModelTests: XCTestCase {
+    // Banner wording is asserted in Korean, whatever language the machine uses.
+    override func setUp() async throws { AppLanguage.systemOverride = .korean }
+    override func tearDown() async throws { AppLanguage.systemOverride = nil }
+
     private func waitForDeviceWrites(_ model: RoomcutViewModel) async throws {
         for _ in 0..<1000 {
             if !model.isDeviceWritePending { return }

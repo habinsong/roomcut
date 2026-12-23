@@ -55,6 +55,13 @@ void Roomcut_TransportSetRatesChangedCallback(Roomcut_RatesChangedFn fn)
     gRatesChangedFn = fn;
 }
 
+static Roomcut_TimingFn gTimingFn = NULL;
+
+void Roomcut_TransportSetTimingCallback(Roomcut_TimingFn fn)
+{
+    gTimingFn = fn;
+}
+
 /* Default policy: run the chain at the device's HIGHEST supported rate (never a
  * forced 48 kHz). `current` is intentionally ignored — the caller only invokes
  * this on a rate-LIST change (device connect/switch), so a rate the user picked
@@ -276,16 +283,22 @@ kern_return_t Roomcut_TransportProbePort(
             if (!roomcut_health_reply_valid(&buffer.reply, sequence)) {
                 mach_msg_destroy(&buffer.reply.header);
                 kr = KERN_FAILURE;
-            } else if (gRatesChangedFn != NULL &&
-                       buffer.reply.header.msgh_size >= (mach_msg_size_t)sizeof(RoomcutHealthReply) &&
-                       buffer.reply.availableRateCount > 0u) {
+            } else {
+                const mach_msg_size_t size = buffer.reply.header.msgh_size;
                 /* The engine reports the real output device's rates each beat;
                  * re-run the rate policy so a live device switch (no re-HELLO)
                  * still corrects the nominal rate. The callback is a no-op unless
                  * the list actually changed. */
-                uint32_t rc = buffer.reply.availableRateCount;
-                if (rc > ROOMCUT_MAX_RATES) rc = ROOMCUT_MAX_RATES;
-                gRatesChangedFn(buffer.reply.availableRates, rc);
+                if (gRatesChangedFn != NULL &&
+                    size >= (mach_msg_size_t)offsetof(RoomcutHealthReply, clockAdjustPpb) &&
+                    buffer.reply.availableRateCount > 0u) {
+                    uint32_t rc = buffer.reply.availableRateCount;
+                    if (rc > ROOMCUT_MAX_RATES) rc = ROOMCUT_MAX_RATES;
+                    gRatesChangedFn(buffer.reply.availableRates, rc);
+                }
+                if (gTimingFn != NULL && size >= (mach_msg_size_t)sizeof(RoomcutHealthReply)) {
+                    gTimingFn(buffer.reply.clockAdjustPpb, buffer.reply.latencyUs);
+                }
             }
         }
     } else {
@@ -318,11 +331,17 @@ static mach_port_t roomcut_lookup_engine(void)
 
 static void roomcut_retire_connection(RoomcutTransportConnection* connection)
 {
-    __atomic_store_n(&gTransport.header, NULL, __ATOMIC_RELEASE);
-    while (__atomic_load_n(&gTransport.activeWriters, __ATOMIC_ACQUIRE) != 0u) {
+    /* Sequentially consistent on both sides: "clear the pointer, then count the
+     * writers" against "count myself, then load the pointer" is a store-load
+     * pair, which acquire/release does not order on arm64. Without it the
+     * callback could read the old mapping while this thread sees no writers and
+     * unmaps it. */
+    __atomic_store_n(&gTransport.header, NULL, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&gTransport.activeWriters, __ATOMIC_SEQ_CST) != 0u) {
         roomcut_sleep_ms(1u);
     }
     Roomcut_TransportDisconnect(connection);
+    if (gTimingFn != NULL) gTimingFn(0, 0u);
 }
 
 static void* roomcut_transport_worker(void* unused)
@@ -439,9 +458,9 @@ void Roomcut_TransportSetSampleRate(uint32_t sampleRate)
 
 RoomcutRingHeader* Roomcut_TransportAcquireRing(void)
 {
-    __atomic_add_fetch(&gTransport.activeWriters, 1u, __ATOMIC_ACQUIRE);
+    __atomic_add_fetch(&gTransport.activeWriters, 1u, __ATOMIC_SEQ_CST);
     RoomcutRingHeader* header =
-        __atomic_load_n(&gTransport.header, __ATOMIC_ACQUIRE);
+        __atomic_load_n(&gTransport.header, __ATOMIC_SEQ_CST);
     if (header == NULL) {
         __atomic_sub_fetch(&gTransport.activeWriters, 1u, __ATOMIC_RELEASE);
     }

@@ -153,7 +153,7 @@ struct NowPlayingView: View {
         return scheme == .dark ? .white : Color(hex: 0x3A3A3C)
     }
 
-    var menuTitle: String { live?.title ?? "재생 정보 없음" }
+    var menuTitle: String { live?.title ?? L("재생 정보 없음", "Nothing playing", "再生情報なし", "Aucune lecture", "Keine Wiedergabe") }
 
     var menuArtist: String {
         if let live { return live.artist.nonEmpty ?? live.appName }

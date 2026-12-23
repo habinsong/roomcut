@@ -36,6 +36,21 @@ final class PresetStoreTests: XCTestCase {
         XCTAssertTrue(PresetStore(defaults: defaults).presets.isEmpty)
     }
 
+    func testAnUnreadablePresetIsKeptAsideAndTheRestStillLoad() async throws {
+        let (suite, defaults) = makeTestDefaults(name)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let good = SavedPreset(name: "Good", preampDb: -1, eqGainsDb: [0], outputGainDb: 0)
+        let goodData = try JSONEncoder().encode(good)
+        let stored = Data("[".utf8) + goodData + Data(",{\"name\":7}]".utf8)
+        defaults.set(stored, forKey: "com.roomcut.savedPresets")
+
+        let store = PresetStore(defaults: defaults)
+
+        XCTAssertEqual(store.presets, [good])
+        XCTAssertEqual(defaults.data(forKey: PresetStore.unreadableBackupKey), stored,
+                       "the next save must not be the only copy left")
+    }
+
     // "Harman Target" was renamed. A selection an older build stored under the
     // old name still resolves, and comes back spelled the new way so the picker
     // highlights it.

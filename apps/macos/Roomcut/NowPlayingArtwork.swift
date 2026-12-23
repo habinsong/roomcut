@@ -75,7 +75,7 @@ extension NowPlayingMonitor {
                 guard needsRetry else { return }
                 guard self.artworkAttemptCount < 3 else {
                     if self.displayedArtworkTrackKey != trackKey {
-                        self.artwork = nil
+                        self.dropArtwork()
                     }
                     return
                 }
@@ -106,6 +106,18 @@ extension NowPlayingMonitor {
                 self.applyPreparedArtwork(prepared, for: trackKey)
             }
         }
+    }
+
+    // The cover and the colours taken from it leave together, or the backdrop
+    // keeps the previous song's colours behind a track with no cover.
+    func dropArtwork() {
+        artwork = nil
+        artworkColor = nil
+        artworkPalette = nil
+        artworkTopColor = nil
+        artworkBottomColor = nil
+        displayedArtworkTrackKey = nil
+        lastArtworkSignature = nil
     }
 
     func applyPreparedArtwork(_ prepared: PreparedArtwork, for trackKey: String) {

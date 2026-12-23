@@ -34,6 +34,69 @@ actor LRCLIBLookupCoordinator {
     }
 }
 
+// What one HTTP exchange came back with.
+enum LRCLIBReply: Sendable {
+    case ok(Data)
+    case missing                  // LRCLIB answered: it has nothing for this request
+    case rateLimited
+    case failed                   // network or server trouble; worth trying again
+}
+
+// What one lookup came to.
+enum LRCLIBOutcome: Equatable, Sendable {
+    case found(String)
+    case missing
+    case limited
+    case failed
+
+    // Two requests race for the same track (exact and search). Words from either
+    // win; "there is nothing" is only true when both of them said so.
+    static func combined(_ a: LRCLIBOutcome, _ b: LRCLIBOutcome) -> LRCLIBOutcome {
+        if case .found = a { return a }
+        if case .found = b { return b }
+        if a == .limited || b == .limited { return .limited }
+        if a == .failed || b == .failed { return .failed }
+        return .missing
+    }
+}
+
+// LRCLIB asks clients to honour Retry-After on 429: nothing is sent until then.
+actor LRCLIBRateGate {
+    private var blockedUntil = Date.distantPast
+
+    func isBlocked(now: Date = Date()) -> Bool { now < blockedUntil }
+
+    func block(for seconds: TimeInterval, now: Date = Date()) {
+        blockedUntil = max(blockedUntil, now.addingTimeInterval(seconds))
+    }
+}
+
+// Tracks LRCLIB had no synced lyrics for, so replaying them does not ask again.
+// Kept in memory and for a while only: LRCLIB fetches missing lyrics in the
+// background, so a miss today can be a hit later.
+actor LRCLIBMissCache {
+    static let lifetime: TimeInterval = 6 * 60 * 60
+    static let capacity = 500
+    private var misses: [String: Date] = [:]
+
+    func contains(_ key: String, now: Date = Date()) -> Bool {
+        guard let at = misses[key] else { return false }
+        if now.timeIntervalSince(at) < Self.lifetime { return true }
+        misses[key] = nil
+        return false
+    }
+
+    func record(_ key: String, now: Date = Date()) {
+        misses[key] = now
+        if misses.count > Self.capacity,
+           let oldest = misses.min(by: { $0.value < $1.value })?.key {
+            misses[oldest] = nil
+        }
+    }
+
+    func clear() { misses = [:] }
+}
+
 public enum LRCLIBClient {
     private struct Record: Decodable {
         let trackName: String?
@@ -44,6 +107,11 @@ public enum LRCLIBClient {
 
     private static let persistentCache = LRCLIBLyricsCache()
     private static let lookupCoordinator = LRCLIBLookupCoordinator()
+    private static let rateGate = LRCLIBRateGate()
+    private static let misses = LRCLIBMissCache()
+    // Synced lines are timed to one edit of a song; a search hit whose length is
+    // further off than this would scroll out of step.
+    static let searchDurationTolerance = 5.0
     static let maximumAttempts = 3
     static let retryDelayNanoseconds: UInt64 = 2_000_000_000
     static let requestTimeout: TimeInterval = 20
@@ -78,6 +146,7 @@ public enum LRCLIBClient {
     /// Erase the on-disk lyrics cache (Settings → Lyrics).
     public static func clearCache() async {
         await persistentCache.clear()
+        await misses.clear()
     }
 
     public static func fetchSyncedLyrics(
@@ -99,6 +168,8 @@ public enum LRCLIBClient {
         ) {
             return cached
         }
+
+        if await misses.contains(key) { return nil }
 
         return await lookupCoordinator.value(for: key) {
             if let cached = await cachedLyrics(
@@ -177,14 +248,17 @@ public enum LRCLIBClient {
         }
     }
 
+    // Attempts are staggered rather than serial, so a slow first request does not
+    // hold up the next one. Only a failure is worth another attempt: an answer,
+    // including "nothing here" or "slow down", ends it.
     static func retrying(
         maxAttempts: Int,
         retryDelayNanoseconds: UInt64,
-        operation: @escaping @Sendable () async -> String?
-    ) async -> String? {
-        guard maxAttempts > 0 else { return nil }
+        operation: @escaping @Sendable () async -> LRCLIBOutcome
+    ) async -> LRCLIBOutcome {
+        guard maxAttempts > 0 else { return .failed }
 
-        return await withTaskGroup(of: String?.self) { group in
+        return await withTaskGroup(of: LRCLIBOutcome?.self) { group in
             for attempt in 0..<maxAttempts {
                 group.addTask {
                     if attempt > 0 {
@@ -202,12 +276,12 @@ public enum LRCLIBClient {
             }
 
             while let result = await group.next() {
-                if let result {
+                if let result, result != .failed {
                     group.cancelAll()
                     return result
                 }
             }
-            return nil
+            return .failed
         }
     }
 
@@ -218,30 +292,36 @@ public enum LRCLIBClient {
         album: String,
         duration: Double
     ) async -> String? {
-        if let exact = await fetchAttempt(
+        var outcome = await fetchAttempt(
             title: title, artist: artist, album: album, duration: duration
-        ) {
-            await persistentCache.insert(exact, for: key)
-            return exact
-        }
+        )
 
         // Broadened fallback. Apple Music (and other stores) tag titles like
         // "Song (feat. X)" / "Song (Remastered 2011)" / "Song - Single Version",
         // credit multiple artists, and file albums differently from LRCLIB, all of
         // which sink the exact lookup. Retry once with a cleaned title, the primary
         // artist, and no album so the search can still land a synced match. This
-        // only runs after the normal lookup already returned nothing, so it can't
-        // change an existing good match.
+        // only runs after the normal lookup found nothing, so it can't change an
+        // existing good match.
         let relaxedTitle = cleanedTitle(title)
         let relaxedArtist = primaryArtist(artist)
-        guard relaxedTitle != title || relaxedArtist != artist || !album.isEmpty else {
+        if outcome == .missing,
+           relaxedTitle != title || relaxedArtist != artist || !album.isEmpty {
+            outcome = await fetchAttempt(
+                title: relaxedTitle, artist: relaxedArtist, album: "", duration: duration
+            )
+        }
+
+        switch outcome {
+        case .found(let lyrics):
+            await persistentCache.insert(lyrics, for: key)
+            return lyrics
+        case .missing:
+            await misses.record(key)
+            return nil
+        case .limited, .failed:
             return nil
         }
-        guard let relaxed = await fetchAttempt(
-            title: relaxedTitle, artist: relaxedArtist, album: "", duration: duration
-        ) else { return nil }
-        await persistentCache.insert(relaxed, for: key)
-        return relaxed
     }
 
     private static func fetchAttempt(
@@ -249,7 +329,7 @@ public enum LRCLIBClient {
         artist: String,
         album: String,
         duration: Double
-    ) async -> String? {
+    ) async -> LRCLIBOutcome {
         guard let exactURL = lookupURL(
             title: title,
             artist: artist,
@@ -257,7 +337,7 @@ public enum LRCLIBClient {
             duration: duration
         ),
         let searchURL = searchURL(title: title, artist: artist, album: album) else {
-            return nil
+            return .failed
         }
         return await retrying(
             maxAttempts: maximumAttempts,
@@ -298,15 +378,14 @@ public enum LRCLIBClient {
         title: String,
         artist: String,
         duration: Double
-    ) async -> String? {
-        await withTaskGroup(of: String?.self) { group -> String? in
+    ) async -> LRCLIBOutcome {
+        await withTaskGroup(of: LRCLIBOutcome.self) { group -> LRCLIBOutcome in
             group.addTask {
-                guard let data = await request(exactURL, timeout: requestTimeout) else {
-                    return nil
+                outcome(of: await request(exactURL, timeout: requestTimeout)) { data in
+                    (try? JSONDecoder().decode(Record.self, from: data))?
+                        .syncedLyrics?
+                        .nonEmpty
                 }
-                return (try? JSONDecoder().decode(Record.self, from: data))?
-                    .syncedLyrics?
-                    .nonEmpty
             }
             group.addTask {
                 if searchHedgeDelayNanoseconds > 0 {
@@ -314,25 +393,35 @@ public enum LRCLIBClient {
                         nanoseconds: searchHedgeDelayNanoseconds
                     )
                 }
-                guard !Task.isCancelled,
-                      let data = await request(searchURL, timeout: requestTimeout) else {
-                    return nil
+                guard !Task.isCancelled else { return .failed }
+                return outcome(of: await request(searchURL, timeout: requestTimeout)) { data in
+                    syncedLyrics(
+                        fromSearchResponse: data,
+                        title: title,
+                        artist: artist,
+                        duration: duration
+                    )
                 }
-                return syncedLyrics(
-                    fromSearchResponse: data,
-                    title: title,
-                    artist: artist,
-                    duration: duration
-                )
             }
 
+            var combined = LRCLIBOutcome.missing
             while let result = await group.next() {
-                if let result {
+                combined = LRCLIBOutcome.combined(combined, result)
+                if case .found = combined {
                     group.cancelAll()
-                    return result
+                    break
                 }
             }
-            return nil
+            return combined
+        }
+    }
+
+    private static func outcome(of reply: LRCLIBReply, lyrics: (Data) -> String?) -> LRCLIBOutcome {
+        switch reply {
+        case .ok(let data): return lyrics(data).map(LRCLIBOutcome.found) ?? .missing
+        case .missing:      return .missing
+        case .rateLimited:  return .limited
+        case .failed:       return .failed
         }
     }
 
@@ -369,7 +458,8 @@ public enum LRCLIBClient {
             return nil
         }
         return records
-            .filter { $0.syncedLyrics?.nonEmpty != nil }
+            .filter { $0.syncedLyrics?.nonEmpty != nil
+                && accepts($0, title: title, artist: artist, duration: duration) }
             .max {
                 score($0, title: title, artist: artist, duration: duration)
                     < score($1, title: title, artist: artist, duration: duration)
@@ -417,6 +507,35 @@ public enum LRCLIBClient {
         return components?.url
     }
 
+    // Search ranks loosely, so the best-scoring hit can still be another song. It
+    // has to be the same title, and either about the same length or — when a
+    // length is unknown — by the same artist.
+    private static func accepts(
+        _ record: Record,
+        title: String,
+        artist: String,
+        duration: Double
+    ) -> Bool {
+        guard matchKey(cleanedTitle(record.trackName ?? "")) == matchKey(cleanedTitle(title)) else {
+            return false
+        }
+        if duration > 0, let candidate = record.duration {
+            return abs(candidate - duration) <= searchDurationTolerance
+        }
+        let wanted = matchKey(primaryArtist(artist))
+        let offered = matchKey(primaryArtist(record.artistName ?? ""))
+        return !wanted.isEmpty && !offered.isEmpty
+            && (offered.contains(wanted) || wanted.contains(offered))
+    }
+
+    // Letters and digits only, so "Don't" matches "Don’t" and spacing is moot.
+    private static func matchKey(_ value: String) -> String {
+        let folded = normalized(value)
+        let kept = String(String.UnicodeScalarView(
+            folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
+        return kept.isEmpty ? folded : kept
+    }
+
     private static func score(
         _ record: Record,
         title: String,
@@ -432,23 +551,45 @@ public enum LRCLIBClient {
         return value
     }
 
-    private static func request(_ url: URL, timeout: TimeInterval) async -> Data? {
+    private static func request(_ url: URL, timeout: TimeInterval) async -> LRCLIBReply {
+        if await rateGate.isBlocked() { return .rateLimited }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         addHeaders(to: &request)
 
         guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse,
-              http.statusCode == 200 else {
-            return nil
+              let http = response as? HTTPURLResponse else {
+            return .failed
         }
-        return data
+        switch http.statusCode {
+        case 200:
+            return .ok(data)
+        case 429:
+            await rateGate.block(for: retryAfter(http.value(forHTTPHeaderField: "Retry-After")))
+            return .rateLimited
+        case 400..<500:
+            return .missing   // 404 TrackNotFound, or a request that will not get better
+        default:
+            return .failed
+        }
     }
 
+    // Seconds to stay quiet after a 429. LRCLIB sends a number; anything else
+    // gets a minute, and no header can silence lyrics for more than an hour.
+    static func retryAfter(_ header: String?) -> TimeInterval {
+        guard let header, let seconds = Double(header.trimmingCharacters(in: .whitespaces)),
+              seconds.isFinite, seconds > 0 else { return 60 }
+        return min(seconds, 3600)
+    }
+
+    static let userAgent: String = {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        return "Roomcut v\(version) (https://github.com/habinsong/roomcut)"
+    }()
+
     private static func addHeaders(to request: inout URLRequest) {
-        let client = "Roomcut v1.0 (https://github.com/habinsong/roomcut)"
-        request.setValue(client, forHTTPHeaderField: "User-Agent")
-        request.setValue(client, forHTTPHeaderField: "Lrclib-Client")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "Lrclib-Client")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
     }
 }

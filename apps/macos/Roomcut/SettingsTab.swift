@@ -12,6 +12,8 @@ import RoomcutPresentationCore
 
 struct SettingsTab: View {
     @ObservedObject var model: RoomcutViewModel
+    let monitor: NowPlayingMonitor
+    @AppStorage(NowPlayingMonitor.lyricsEnabledKey) var lyricsEnabled = true
     @Environment(\.colorScheme) var scheme
     @State var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State var lyricsCacheCount = 0
@@ -107,7 +109,9 @@ struct SettingsTab: View {
                          "Appliquer le thème en mode compact", "Thema auch im Kompaktmodus"),
                        systemImage: "rectangle.on.rectangle") {
                 settingsSwitch(Binding(get: { model.themeSyncEnabled },
-                                       set: { model.setThemeSync($0) }))
+                                       set: { model.setThemeSync($0) }),
+                               label: L("축소 모드에도 테마 적용", "Apply Theme in Compact Mode", "コンパクト表示でもテーマを適用",
+                                        "Appliquer le thème en mode compact", "Thema auch im Kompaktmodus"))
             }
         }
     }
@@ -176,26 +180,34 @@ struct SettingsTab: View {
         Group {
             RoomcutRow(L("Roomcut 처리 켜기", "Enable Roomcut", "Roomcut 処理を有効化",
                          "Activer Roomcut", "Roomcut aktivieren"), systemImage: "power") {
-                settingsSwitch(enabledBinding)
+                settingsSwitch(enabledBinding,
+                               label: L("Roomcut 처리 켜기", "Enable Roomcut", "Roomcut 処理を有効化",
+                                        "Activer Roomcut", "Roomcut aktivieren"))
                     .disabled(!model.status.reachable)
             }
             RoomcutRow(L("기본 출력으로 유지", "Keep as Default Output", "デフォルト出力に保持",
                          "Conserver comme sortie par défaut", "Als Standardausgabe behalten"),
                        systemImage: "pin") {
                 settingsSwitch(Binding(get: { model.keepDefault },
-                                       set: { model.setKeepDefault($0) }))
+                                       set: { model.setKeepDefault($0) }),
+                               label: L("기본 출력으로 유지", "Keep as Default Output", "デフォルト出力に保持",
+                                        "Conserver comme sortie par défaut", "Als Standardausgabe behalten"))
                     .disabled(!model.status.reachable)
             }
             RoomcutRow(L("기기별 프리셋 기억", "Per-Device Presets", "デバイス別プリセット",
                          "Préréglages par appareil", "Presets pro Gerät"),
                        systemImage: "arrow.triangle.2.circlepath") {
                 settingsSwitch(Binding(get: { model.deviceAutoPresetEnabled },
-                                       set: { model.setDeviceAutoPreset($0) }))
+                                       set: { model.setDeviceAutoPreset($0) }),
+                               label: L("기기별 프리셋 기억", "Per-Device Presets", "デバイス別プリセット",
+                                        "Préréglages par appareil", "Presets pro Gerät"))
             }
             RoomcutRow(L("로그인 시 자동 실행", "Launch at Login", "ログイン時に起動",
                          "Lancer à la connexion", "Beim Anmelden starten"),
                        systemImage: "arrow.right.circle") {
-                settingsSwitch(Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
+                settingsSwitch(Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }),
+                               label: L("로그인 시 자동 실행", "Launch at Login", "ログイン時に起動",
+                                        "Lancer à la connexion", "Beim Anmelden starten"))
             }
         }
     }

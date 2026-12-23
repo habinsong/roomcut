@@ -122,8 +122,8 @@ struct AlwaysOnTopToggle: View {
             .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("항상 위에 표시")
-        .accessibilityValue(isOn ? "켬" : "끔")
+        .accessibilityLabel(L("항상 위에 표시", "Keep on Top", "常に手前に表示", "Toujours au premier plan", "Immer im Vordergrund"))
+        .accessibilityValue(isOn ? L("켬", "On", "オン", "Activé", "Ein") : L("끔", "Off", "オフ", "Désactivé", "Aus"))
     }
 }
 

@@ -93,7 +93,9 @@ extension RoomcutViewModel {
 
     private func ensureParametricAvailable() -> Bool {
         guard parametricAvailable else {
-            errorBanner = status.reachable ? "현재 엔진이 Parametric EQ를 지원하지 않습니다" : "연결 끊김"
+            errorBanner = status.reachable
+                ? L("현재 엔진이 Parametric EQ를 지원하지 않습니다", "This engine does not support Parametric EQ", "現在のエンジンはパラメトリック EQ に対応していません", "Ce moteur ne prend pas en charge l'EQ paramétrique", "Diese Engine unterstützt keinen parametrischen EQ")
+                : L("연결 끊김", "Disconnected", "接続が切れています", "Déconnecté", "Getrennt")
             return false
         }
         return true

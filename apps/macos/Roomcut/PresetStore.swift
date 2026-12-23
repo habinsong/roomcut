@@ -20,10 +20,24 @@ final class PresetStore: ObservableObject {
         static let deviceMap = "com.roomcut.devicePresetMap"
     }
 
+    // Where the saved list is copied when some of it cannot be read, before the
+    // next save replaces it.
+    static let unreadableBackupKey = "com.roomcut.savedPresets.unreadable"
+
+    // One preset that does not decode must not take the others with it.
+    private struct Readable: Decodable {
+        let preset: SavedPreset?
+        init(from decoder: Decoder) throws { preset = try? SavedPreset(from: decoder) }
+    }
+
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Key.presets), let saved = try? JSONDecoder().decode([SavedPreset].self, from: data) {
-            presets = saved
+        if let data = defaults.data(forKey: Key.presets) {
+            let entries = try? JSONDecoder().decode([Readable].self, from: data)
+            presets = entries?.compactMap(\.preset) ?? []
+            if entries == nil || entries?.count != presets.count {
+                defaults.set(data, forKey: Self.unreadableBackupKey)
+            }
         }
         autoApply = defaults.bool(forKey: Key.autoApply)
         deviceMap = defaults.dictionary(forKey: Key.deviceMap) as? [String: String] ?? [:]

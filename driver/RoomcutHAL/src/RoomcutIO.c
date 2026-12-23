@@ -34,8 +34,8 @@ OSStatus Roomcut_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDe
     pthread_mutex_lock(&gRoomcut.stateMutex);
     if (gRoomcut.ioRunnerCount == 0) {
         /* First client: anchor the zero-timestamp clock to "now". */
-        gRoomcut.anchorHostTime   = mach_absolute_time();
-        gRoomcut.anchorSampleTime = 0.0;
+        gRoomcut.zeroStamp.hostTicks  = (Float64)mach_absolute_time();
+        gRoomcut.zeroStamp.sampleTime = 0.0;
         gRoomcut.ztsSeed          = 1;
         gRoomcut.ioIsRunning      = true;
     }
@@ -66,7 +66,7 @@ OSStatus Roomcut_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDev
 /*
  * GetZeroTimeStamp anchors the device's sample timeline to the host clock.
  * CoreAudio polls this to relate sample time to host time; we advance the
- * zero-timestamp in whole ring-size (kRoomcut_Device_RingSize) periods.
+ * zero-timestamp in whole periods (see RoomcutClock.h).
  */
 OSStatus Roomcut_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID, Float64* outSampleTime, UInt64* outHostTime, UInt64* outSeed)
 {
@@ -76,26 +76,11 @@ OSStatus Roomcut_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, AudioObje
     if (outSampleTime == NULL || outHostTime == NULL || outSeed == NULL) return kAudioHardwareIllegalOperationError;
 
     pthread_mutex_lock(&gRoomcut.stateMutex);
-    Float64 ticksPerFrame = gRoomcut.hostTicksPerFrame;
-    UInt64  anchorHost    = gRoomcut.anchorHostTime;
-    Float64 anchorSample  = gRoomcut.anchorSampleTime;
-    UInt64  seed          = gRoomcut.ztsSeed;
-
-    UInt64  now           = mach_absolute_time();
-    Float64 period        = (Float64)kRoomcut_Device_RingSize;
-
-    /* How many whole ring periods have elapsed since the anchor. */
-    Float64 elapsedTicks  = (ticksPerFrame > 0.0) ? ((Float64)(now - anchorHost)) : 0.0;
-    Float64 elapsedFrames = (ticksPerFrame > 0.0) ? (elapsedTicks / ticksPerFrame) : 0.0;
-    Float64 periodsElapsed = (period > 0.0) ? (elapsedFrames / period) : 0.0;
-    UInt64  wholePeriods  = (UInt64)periodsElapsed;
-
-    Float64 newSampleTime = anchorSample + ((Float64)wholePeriods * period);
-    UInt64  newHostTime   = anchorHost + (UInt64)((Float64)wholePeriods * period * ticksPerFrame);
-
-    *outSampleTime = newSampleTime;
-    *outHostTime   = newHostTime;
-    *outSeed       = seed;
+    RoomcutClock_Advance(&gRoomcut.zeroStamp, (Float64)mach_absolute_time(),
+                         gRoomcut.hostTicksPerFrame, gRoomcut.rateScale);
+    *outSampleTime = gRoomcut.zeroStamp.sampleTime;
+    *outHostTime   = (UInt64)gRoomcut.zeroStamp.hostTicks;
+    *outSeed       = gRoomcut.ztsSeed;
     pthread_mutex_unlock(&gRoomcut.stateMutex);
 
     return kAudioHardwareNoError;

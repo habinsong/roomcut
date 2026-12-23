@@ -3,6 +3,10 @@ import XCTest
 
 @MainActor
 final class RoomTuneWorkflowTests: XCTestCase {
+    // Banner wording is asserted in Korean, whatever language the machine uses.
+    override func setUp() async throws { AppLanguage.systemOverride = .korean }
+    override func tearDown() async throws { AppLanguage.systemOverride = nil }
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<1000 {
             if condition() { return }

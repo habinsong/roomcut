@@ -60,6 +60,7 @@ cp "${ENGINE_SRC}" "${BIN_DIR}/RoomcutAudioEngine"
 chown -R root:wheel "${INSTALL_ROOT}"
 chmod 0755 "${BIN_DIR}"/*
 chown root:wheel "${LOG_DIR}"
+chmod 0755 "${LOG_DIR}"   # readable by the user, so diagnostics can copy the logs
 
 echo "Installing LaunchDaemon → ${PLIST}"
 cp "${PLIST_SRC}" "${PLIST}"

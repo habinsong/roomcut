@@ -73,8 +73,13 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Codable {
         preference == .auto ? system : preference
     }
 
+    // Set by tests that check Korean wording, so they do not depend on the
+    // language of the machine running them.
+    static var systemOverride: AppLanguage?
+
     // macOS UI language, mapped onto a supported language (English is the fallback).
     public static var system: AppLanguage {
+        if let systemOverride { return systemOverride }
         let code = (Locale.preferredLanguages.first ?? "en").lowercased()
         if code.hasPrefix("ko") { return .korean }
         if code.hasPrefix("ja") { return .japanese }

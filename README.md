@@ -65,7 +65,7 @@ sudo bash scripts/install-driver.sh
 - **Format**: 2-channel stereo only (multichannel audio is automatically downmixed by macOS).
 - **System-wide Scope**: Applies globally to all system output; per-app processing is not supported.
 - **Background Daemon**: The DSP engine runs as a system LaunchDaemon (`RoomcutAudioEngine`), ensuring audio processing continues even when the window is closed.
-- **Privacy First**: Audio never leaves your Mac. Network requests are strictly limited to on-demand lyrics lookup (LRCLIB).
+- **Privacy First**: Audio never leaves your Mac. Network requests are strictly limited to on-demand lyrics lookup (LRCLIB), which you can turn off in Settings.
 
 ## Uninstall
 

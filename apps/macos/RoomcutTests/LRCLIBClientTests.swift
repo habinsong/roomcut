@@ -4,29 +4,29 @@ import XCTest
 
 final class LRCLIBClientTests: XCTestCase {
     private actor StubLookup {
-        private var results: [String?]
+        private var results: [LRCLIBOutcome]
         private(set) var attempts = 0
 
-        init(results: [String?]) {
+        init(results: [LRCLIBOutcome]) {
             self.results = results
         }
 
-        func next() -> String? {
+        func next() -> LRCLIBOutcome {
             attempts += 1
-            return results.isEmpty ? nil : results.removeFirst()
+            return results.isEmpty ? .failed : results.removeFirst()
         }
     }
 
     private actor SlowFirstLookup {
         private(set) var attempts = 0
 
-        func next() async -> String? {
+        func next() async -> LRCLIBOutcome {
             attempts += 1
             if attempts == 1 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                return nil
+                return .failed
             }
-            return "[00:01.00] hedged"
+            return .found("[00:01.00] hedged")
         }
     }
 
@@ -202,9 +202,9 @@ final class LRCLIBClientTests: XCTestCase {
 
     func testTransientFailureRetriesUntilThirdAttemptSucceeds() async {
         let lookup = StubLookup(results: [
-            nil,
-            nil,
-            "[00:01.00] recovered",
+            .failed,
+            .failed,
+            .found("[00:01.00] recovered"),
         ])
 
         let lyrics = await LRCLIBClient.retrying(
@@ -214,7 +214,7 @@ final class LRCLIBClientTests: XCTestCase {
             await lookup.next()
         }
 
-        XCTAssertEqual(lyrics, "[00:01.00] recovered")
+        XCTAssertEqual(lyrics, .found("[00:01.00] recovered"))
         let attempts = await lookup.attempts
         XCTAssertEqual(attempts, 3)
     }
@@ -238,7 +238,7 @@ final class LRCLIBClientTests: XCTestCase {
             await lookup.next()
         }
 
-        XCTAssertEqual(lyrics, "[00:01.00] hedged")
+        XCTAssertEqual(lyrics, .found("[00:01.00] hedged"))
         XCTAssertLessThan(Date().timeIntervalSince(started), 0.5)
     }
 
@@ -277,5 +277,80 @@ final class LRCLIBClientTests: XCTestCase {
         XCTAssertNil(oldest)
         XCTAssertEqual(newest, "lyrics-\(LRCLIBLyricsCache.capacity)")
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testADefinitiveAnswerIsNotRetried() async {
+        for answer in [LRCLIBOutcome.missing, .limited] {
+            let lookup = StubLookup(results: [answer])
+            let outcome = await LRCLIBClient.retrying(maxAttempts: 3, retryDelayNanoseconds: 50_000_000) {
+                await lookup.next()
+            }
+            XCTAssertEqual(outcome, answer)
+            let attempts = await lookup.attempts
+            XCTAssertEqual(attempts, 1)
+        }
+    }
+
+    func testNothingFoundNeedsBothRequestsToSaySo() {
+        XCTAssertEqual(LRCLIBOutcome.combined(.missing, .missing), .missing)
+        XCTAssertEqual(LRCLIBOutcome.combined(.missing, .failed), .failed)
+        XCTAssertEqual(LRCLIBOutcome.combined(.failed, .limited), .limited)
+        XCTAssertEqual(LRCLIBOutcome.combined(.limited, .found("x")), .found("x"))
+    }
+
+    func testSearchRejectsAnotherSongAndAnotherEdit() {
+        let data = Data(#"""
+        [
+          {"trackName": "Track Two", "artistName": "Artist", "duration": 180, "syncedLyrics": "[00:01.00] other song"},
+          {"trackName": "Track", "artistName": "Artist", "duration": 240, "syncedLyrics": "[00:01.00] extended edit"}
+        ]
+        """#.utf8)
+        XCTAssertNil(LRCLIBClient.syncedLyrics(
+            fromSearchResponse: data, title: "Track", artist: "Artist", duration: 180))
+    }
+
+    func testSearchMatchesAcrossPunctuationAndStoreSuffixes() {
+        let data = Data(#"""
+        [{"trackName": "Don’t Stop", "artistName": "Artist", "duration": 181, "syncedLyrics": "[00:01.00] yes"}]
+        """#.utf8)
+        XCTAssertEqual(LRCLIBClient.syncedLyrics(
+            fromSearchResponse: data, title: "Don't Stop (Remastered 2011)", artist: "Artist", duration: 180),
+            "[00:01.00] yes")
+    }
+
+    func testSearchNeedsTheArtistWhenTheLengthIsUnknown() {
+        let data = Data(#"""
+        [{"trackName": "Track", "artistName": "Somebody Else", "syncedLyrics": "[00:01.00] no"}]
+        """#.utf8)
+        XCTAssertNil(LRCLIBClient.syncedLyrics(
+            fromSearchResponse: data, title: "Track", artist: "Artist", duration: 0))
+    }
+
+    func testRetryAfterIsReadAndBounded() {
+        XCTAssertEqual(LRCLIBClient.retryAfter("17"), 17)
+        XCTAssertEqual(LRCLIBClient.retryAfter(nil), 60)
+        XCTAssertEqual(LRCLIBClient.retryAfter("soon"), 60)
+        XCTAssertEqual(LRCLIBClient.retryAfter("999999"), 3600)
+    }
+
+    func testARateLimitHoldsUntilItExpires() async {
+        let gate = LRCLIBRateGate()
+        let now = Date()
+        await gate.block(for: 30, now: now)
+        let during = await gate.isBlocked(now: now.addingTimeInterval(29))
+        let after = await gate.isBlocked(now: now.addingTimeInterval(31))
+        XCTAssertTrue(during)
+        XCTAssertFalse(after)
+    }
+
+    func testAMissIsRememberedOnlyForAWhile() async {
+        let misses = LRCLIBMissCache()
+        let now = Date()
+        await misses.record("track|artist|180", now: now)
+        let soon = await misses.contains("track|artist|180", now: now.addingTimeInterval(60))
+        let later = await misses.contains("track|artist|180",
+                                          now: now.addingTimeInterval(LRCLIBMissCache.lifetime + 1))
+        XCTAssertTrue(soon)
+        XCTAssertFalse(later)
     }
 }

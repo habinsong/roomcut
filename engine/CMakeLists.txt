@@ -55,7 +55,8 @@ target_include_directories(RoomcutAudioEngine PRIVATE
 target_link_libraries(RoomcutAudioEngine PRIVATE
   roomcut_protocol RoomcutCore
   ${AudioUnit_FRAMEWORK} ${CoreAudio_FRAMEWORK} ${AudioToolbox_FRAMEWORK}
-  ${CoreFoundation_FRAMEWORK})
+  ${CoreFoundation_FRAMEWORK}
+  bsm) # audit_token_to_euid: who sent a HELLO
 target_compile_options(RoomcutAudioEngine PRIVATE -Wall -Wextra -fblocks)
 find_package(Threads REQUIRED)
 target_link_libraries(RoomcutAudioEngine PRIVATE Threads::Threads)

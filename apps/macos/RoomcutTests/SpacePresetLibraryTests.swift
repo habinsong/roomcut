@@ -105,7 +105,8 @@ final class SpacePresetLibraryTests: XCTestCase {
 
         model.setHeadTracking(true)
         XCTAssertTrue(model.headTrackingOn)
-        XCTAssertEqual(model.activeSpacePreset?.id, preset.id, "tracking zeroes crossfeed the engine ignores anyway")
+        XCTAssertEqual(model.activeSpacePreset?.id, preset.id, "the engine ignores crossfeed while tracking")
+        XCTAssertEqual(model.crossfeed, preset.crossfeed, "and the setting is kept for when tracking ends")
 
         model.setRoomAmount(preset.roomAmount + 10)
         XCTAssertNil(model.activeSpacePreset)

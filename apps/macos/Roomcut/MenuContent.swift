@@ -74,19 +74,24 @@ struct MenuContent: View {
                             .frame(width: 42, alignment: .leading)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L("Roomcut 종료", "Quit Roomcut", "Roomcutを終了", "Quitter Roomcut", "Roomcut beenden"))
 
                     HStack(spacing: 20) {
                         Button { monitor.command(.previous) } label: {
                             Image(systemName: "backward.fill").imageScale(.large)
                         }
+                        .accessibilityLabel(L("이전 곡", "Previous Track", "前の曲", "Piste précédente", "Vorheriger Titel"))
                         Button { monitor.command(.togglePlayPause) } label: {
                             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                                 .imageScale(.large)
                                 .font(.title)
                         }
+                        .accessibilityLabel(isPlaying ? L("일시정지", "Pause", "一時停止", "Pause", "Pause")
+                                                      : L("재생", "Play", "再生", "Lecture", "Wiedergabe"))
                         Button { monitor.command(.next) } label: {
                             Image(systemName: "forward.fill").imageScale(.large)
                         }
+                        .accessibilityLabel(L("다음 곡", "Next Track", "次の曲", "Piste suivante", "Nächster Titel"))
                     }
                     .buttonStyle(.plain)
                     .disabled(!hasNowPlaying)
@@ -99,6 +104,7 @@ struct MenuContent: View {
                             .frame(width: 48, alignment: .trailing)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L("메인 창 열기", "Open Main Window", "メインウインドウを開く", "Ouvrir la fenêtre principale", "Hauptfenster öffnen"))
                 }
                 .padding(.top, 6)
                 .padding(.bottom, 18)
@@ -157,8 +163,13 @@ struct MenuContent: View {
         }
         .frame(height: 5)
         .accessibilityElement()
-        .accessibilityLabel("재생 위치")
-        .accessibilityValue("\(Int(fraction * 100)) 퍼센트")
+        .accessibilityLabel(L("재생 위치", "Playback position", "再生位置", "Position de lecture", "Wiedergabeposition"))
+        .accessibilityValue(L("\(Int(fraction * 100)) 퍼센트", "\(Int(fraction * 100)) percent", "\(Int(fraction * 100)) パーセント", "\(Int(fraction * 100)) pour cent", "\(Int(fraction * 100)) Prozent"))
+        .accessibilityAdjustableAction { direction in
+            guard seekable else { return }
+            let next = direction == .increment ? liveElapsed + 5 : liveElapsed - 5
+            monitor.seek(toSeconds: max(0, min(duration, next)))
+        }
     }
 
     // MARK: - Bindings / derived data
@@ -168,7 +179,7 @@ struct MenuContent: View {
         return s
     }
     private var hasNowPlaying: Bool { snap != nil }
-    private var npTitle: String { snap?.title ?? "재생 정보 없음" }
+    private var npTitle: String { snap?.title ?? L("재생 정보 없음", "Nothing playing", "再生情報なし", "Aucune lecture", "Keine Wiedergabe") }
     private var npArtist: String { snap?.artist.nonEmpty ?? snap?.appName ?? "" }
     private var isPlaying: Bool { snap?.playing ?? false }
 

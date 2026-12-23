@@ -101,8 +101,9 @@ extension SettingsTab {
         if selected { Label(title, systemImage: "checkmark") } else { Text(title) }
     }
 
-    func settingsSwitch(_ binding: Binding<Bool>) -> some View {
-        Toggle("", isOn: binding)
+    // The label is hidden on screen (the row draws it) but read by VoiceOver.
+    func settingsSwitch(_ binding: Binding<Bool>, label: String) -> some View {
+        Toggle(label, isOn: binding)
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)

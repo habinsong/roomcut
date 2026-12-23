@@ -91,7 +91,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "[engine] service '%s' up; waiting for driver HELLO\n",
                  ROOMCUT_MACH_SERVICE_NAME);
 
-    EngineControlLoop loop(ctx, sound, stateStore, pstate, dumpPath, service);
+    // Under launchd the service is visible system-wide; only the driver may HELLO.
+    EngineControlLoop loop(ctx, sound, stateStore, pstate, dumpPath, service, !servicePort.devRegistered());
     loop.run();
     loop.shutdown();
 

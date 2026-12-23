@@ -72,7 +72,7 @@ final class BypassWriter {
             do { try await client.setBypass(request.value); result = .success(()) }
             catch { result = .failure(error) }
             if isCurrent(request.id) {
-                if case .failure = result { self.error = "바이패스를 변경하지 못했습니다" }
+                if case .failure = result { self.error = L("바이패스를 변경하지 못했습니다", "Couldn't change bypass", "バイパスを変更できませんでした", "Impossible de modifier le bypass", "Bypass konnte nicht geändert werden") }
                 else { self.error = nil }
                 await didComplete?(request.id, result)
             }

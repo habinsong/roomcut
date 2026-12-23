@@ -32,7 +32,9 @@ extension RoomcutViewModel {
 
     private func ensureDynamicsAvailable() -> Bool {
         guard dynamicsAvailable else {
-            errorBanner = status.reachable ? "현재 엔진이 볼륨 평준화를 지원하지 않습니다" : "연결 끊김"
+            errorBanner = status.reachable
+                ? L("현재 엔진이 볼륨 평준화를 지원하지 않습니다", "This engine does not support volume leveling", "現在のエンジンは音量の平準化に対応していません", "Ce moteur ne prend pas en charge l'égalisation du volume", "Diese Engine unterstützt keine Lautstärkeangleichung")
+                : L("연결 끊김", "Disconnected", "接続が切れています", "Déconnecté", "Getrennt")
             return false
         }
         return true
@@ -327,13 +329,11 @@ extension RoomcutViewModel {
             return
         }
         guard headTrackingAvailable else {
-            setErrorBanner("이 헤드폰은 헤드 트래킹을 지원하지 않습니다")
+            setErrorBanner(L("이 헤드폰은 헤드 트래킹을 지원하지 않습니다", "These headphones don't support head tracking", "このヘッドフォンはヘッドトラッキングに対応していません", "Ce casque ne prend pas en charge le suivi de la tête", "Dieser Kopfhörer unterstützt kein Head-Tracking"))
             return
         }
-        // The engine's head-tracked renderer places the speakers itself, so the
-        // crossfeed model that does the same job for a fixed head would stack
-        // on top of it.
-        if crossfeed != 0 { setCrossfeed(0) }
+        // The engine leaves crossfeed out while the head-tracked stage renders
+        // (DSPChain::pathParams), so the setting is kept for when tracking ends.
         syncHeadTrackingAvailability()
         headTracking.start()
     }

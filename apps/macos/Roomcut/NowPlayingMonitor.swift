@@ -30,23 +30,23 @@ final class NowPlayingMonitor: ObservableObject {
         var trackKey: String
     }
 
-    @Published internal(set) var snapshot: Snapshot?
-    @Published internal(set) var artwork: NSImage?
+    @Published var snapshot: Snapshot?
+    @Published var artwork: NSImage?
     // A representative accent colour extracted from the current artwork, for the
     // dynamic background/ring theme. nil when there's no artwork.
-    @Published internal(set) var artworkColor: NSColor?
-    @Published internal(set) var artworkPalette: [NSColor]?
+    @Published var artworkColor: NSColor?
+    @Published var artworkPalette: [NSColor]?
     // Average colour of the artwork's top / bottom edge strips, for the B-layout
     // blend that extends the cover into the wash above and below.
-    @Published internal(set) var artworkTopColor: NSColor?
-    @Published internal(set) var artworkBottomColor: NSColor?
-    @Published internal(set) var available = false
+    @Published var artworkTopColor: NSColor?
+    @Published var artworkBottomColor: NSColor?
+    @Published var available = false
     // Estimated current elapsed time, advanced by a 1s timer while playing.
-    @Published internal(set) var elapsedNow: Double = 0
+    @Published var elapsedNow: Double = 0
     // Current synced lyric line from LRCLIB (nil = none / not yet loaded). Driven
     // by a light timer against the estimated elapsed time.
-    @Published internal(set) var currentLyric: String?
-    @Published internal(set) var nextLyric: String?
+    @Published var currentLyric: String?
+    @Published var nextLyric: String?
 
     // MRCommand ids (match MediaRemote.h).
     enum Command: Int {
@@ -63,7 +63,7 @@ final class NowPlayingMonitor: ObservableObject {
         return synced.map(LyricsParsing.parse) ?? []
     }
     var lyricLines: [LyricLine] { lyrics.lines }
-    var restartAttempted = false
+    var restarts = NowPlayingRestartPolicy()
     var artworkProcess: Process?
     var artworkTrackKey: String?
     var displayedArtworkTrackKey: String?
@@ -106,7 +106,7 @@ final class NowPlayingMonitor: ObservableObject {
 
     func start() {
         guard streamProcess == nil else { return }
-        Task { await LRCLIBClient.prewarm() }
+        if lyricsEnabled { Task { await LRCLIBClient.prewarm() } }
         guard let paths = Self.helperPaths() else {
             available = false
             return
@@ -172,10 +172,7 @@ final class NowPlayingMonitor: ObservableObject {
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
 
-        let handle = pipe.fileHandleForReading
-        handle.readabilityHandler = { [weak self] fh in
-            let data = fh.availableData
-            guard !data.isEmpty else { return }
+        NowPlayingPipe.read(pipe.fileHandleForReading) { [weak self] data in
             Task { @MainActor in self?.ingest(data) }
         }
 
@@ -186,6 +183,7 @@ final class NowPlayingMonitor: ObservableObject {
         do {
             try proc.run()
             streamProcess = proc
+            restarts.started(at: Date())
             startTicker()
             startLyricTimer()
         } catch {
@@ -195,12 +193,12 @@ final class NowPlayingMonitor: ObservableObject {
 
     func handleStreamExit(paths: (dylib: String, launcher: String)) {
         streamProcess = nil
-        // Restart once on unexpected exit; never loop (adapter guidance).
-        guard !restartAttempted else {
+        lines.reset()   // a half line from the old helper must not join the new one
+        guard restarts.shouldRestart(at: Date()) else {
             available = false
+            clearNowPlaying()   // nothing will update it again
             return
         }
-        restartAttempted = true
         startStream(paths: paths)
     }
 
@@ -297,7 +295,7 @@ final class NowPlayingMonitor: ObservableObject {
             fetchQueue(for: snap.trackKey)
             currentLyric = nil
             nextLyric = nil
-            lyrics.trackChanged(to: lyricsTrack(snap))
+            lyricsTrackChanged(to: snap)
             return
         }
         scheduleLyricsFetch(for: snap)
@@ -309,17 +307,11 @@ final class NowPlayingMonitor: ObservableObject {
         guard snapshot != nil || artwork != nil else { return }
         snapshot = nil
         elapsedNow = 0
-        artwork = nil
-        artworkColor = nil
-        artworkPalette = nil
-        artworkTopColor = nil
-        artworkBottomColor = nil
+        dropArtwork()
         if let p = artworkProcess, p.isRunning { p.terminate() }
         if let p = queueProcess, p.isRunning { p.terminate() }
         artworkProcess = nil
         artworkTrackKey = nil
-        displayedArtworkTrackKey = nil
-        lastArtworkSignature = nil
         artworkAttemptCount = 0
         queueProcess = nil
         queueTrackKey = nil

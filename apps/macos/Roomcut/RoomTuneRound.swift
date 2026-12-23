@@ -16,10 +16,10 @@ public enum RoomTuneRoundError: Error, LocalizedError {
     case timedOut, captureInterrupted, playbackInterrupted, recordingFailed
     public var errorDescription: String? {
         switch self {
-        case .timedOut: return "테스트음 완료를 확인하지 못했습니다. 다시 측정하세요"
-        case .captureInterrupted: return "녹음이 중단되었습니다. 마이크 연결을 확인하세요"
-        case .playbackInterrupted: return "테스트음 재생이 중단되었습니다. 출력 장치를 확인하세요"
-        case .recordingFailed: return "녹음 데이터를 처리하지 못했습니다. 다시 측정하세요"
+        case .timedOut: return L("테스트음 완료를 확인하지 못했습니다. 다시 측정하세요", "The test tone did not finish. Measure again.", "テスト音の完了を確認できませんでした。もう一度測定してください", "Le signal test ne s'est pas terminé. Recommencez la mesure.", "Der Testton wurde nicht beendet. Bitte erneut messen.")
+        case .captureInterrupted: return L("녹음이 중단되었습니다. 마이크 연결을 확인하세요", "Recording was interrupted. Check the microphone.", "録音が中断されました。マイクの接続を確認してください", "L'enregistrement a été interrompu. Vérifiez le micro.", "Die Aufnahme wurde unterbrochen. Mikrofon prüfen.")
+        case .playbackInterrupted: return L("테스트음 재생이 중단되었습니다. 출력 장치를 확인하세요", "The test tone was interrupted. Check the output device.", "テスト音の再生が中断されました。出力デバイスを確認してください", "La lecture du signal test a été interrompue. Vérifiez la sortie.", "Die Wiedergabe des Testtons wurde unterbrochen. Ausgabegerät prüfen.")
+        case .recordingFailed: return L("녹음 데이터를 처리하지 못했습니다. 다시 측정하세요", "Couldn't process the recording. Measure again.", "録音データを処理できませんでした。もう一度測定してください", "Impossible de traiter l'enregistrement. Recommencez la mesure.", "Die Aufnahme konnte nicht verarbeitet werden. Bitte erneut messen.")
         }
     }
 }

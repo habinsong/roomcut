@@ -14,6 +14,7 @@
  * them directly (NullAudio is read as a spec, not copied — docs/02).
  */
 #include "RoomcutDriver.h"
+#include "roomcut_volume.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <stddef.h>
@@ -24,25 +25,9 @@
 
 static const AudioChannelLayoutTag kRoomcut_ChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
 
-/* Map a 0..1 scalar volume to a dB value and back, for the volume control. */
-static const Float32 kRoomcut_MinVolumeDB = -64.0f;
+/* The volume control's dB range; the curve itself is shared with the engine. */
+static const Float32 kRoomcut_MinVolumeDB = ROOMCUT_VOLUME_MIN_DB;
 static const Float32 kRoomcut_MaxVolumeDB =   0.0f;
-
-static Float32 Roomcut_ScalarToDB(Float32 scalar)
-{
-    if (scalar <= 0.0f) return kRoomcut_MinVolumeDB;
-    Float32 db = 20.0f * log10f(scalar);
-    if (db < kRoomcut_MinVolumeDB) db = kRoomcut_MinVolumeDB;
-    if (db > kRoomcut_MaxVolumeDB) db = kRoomcut_MaxVolumeDB;
-    return db;
-}
-
-static Float32 Roomcut_DBToScalar(Float32 db)
-{
-    if (db <= kRoomcut_MinVolumeDB) return 0.0f;
-    if (db >= kRoomcut_MaxVolumeDB) return 1.0f;
-    return powf(10.0f, db / 20.0f);
-}
 
 /* Fill an AudioStreamBasicDescription for our canonical float32 stereo format. */
 static void Roomcut_FillASBD(AudioStreamBasicDescription* asbd, Float64 sampleRate)
@@ -396,8 +381,12 @@ static OSStatus Device_Get(const AudioObjectPropertyAddress* a, UInt32 inDataSiz
             *((UInt32*)outData) = 1; *outSize = sizeof(UInt32); return kAudioHardwareNoError;
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
             *((UInt32*)outData) = 1; *outSize = sizeof(UInt32); return kAudioHardwareNoError;
-        case kAudioDevicePropertyLatency:
-            *((UInt32*)outData) = 0; *outSize = sizeof(UInt32); return kAudioHardwareNoError;
+        case kAudioDevicePropertyLatency: {
+            pthread_mutex_lock(&gRoomcut.stateMutex);
+            const UInt32 frames = (UInt32)llround((Float64)gRoomcut.latencyUs * gRoomcut.sampleRate / 1.0e6);
+            pthread_mutex_unlock(&gRoomcut.stateMutex);
+            *((UInt32*)outData) = frames; *outSize = sizeof(UInt32); return kAudioHardwareNoError;
+        }
         case kAudioDevicePropertyStreams: {
             UInt32 n = inDataSize / sizeof(AudioObjectID);
             AudioObjectID* ids = (AudioObjectID*)outData;
@@ -453,7 +442,7 @@ static OSStatus Device_Get(const AudioObjectPropertyAddress* a, UInt32 inDataSiz
         case kAudioDevicePropertyIsHidden:
             *((UInt32*)outData) = 0; *outSize = sizeof(UInt32); return kAudioHardwareNoError;
         case kAudioDevicePropertyZeroTimeStampPeriod:
-            *((UInt32*)outData) = kRoomcut_Device_RingSize; *outSize = sizeof(UInt32); return kAudioHardwareNoError;
+            *((UInt32*)outData) = kRoomcut_ZeroTimeStampPeriod; *outSize = sizeof(UInt32); return kAudioHardwareNoError;
         case kAudioDevicePropertyIcon:
             *((CFURLRef*)outData) = NULL; *outSize = sizeof(CFURLRef); return kAudioHardwareNoError;
         case kAudioDevicePropertyPreferredChannelsForStereo: {
@@ -679,16 +668,16 @@ static OSStatus Control_Get(AudioObjectID objID, const AudioObjectPropertyAddres
             case kAudioLevelControlPropertyScalarValue:
                 *((Float32*)outData) = vol; *outSize = sizeof(Float32); return kAudioHardwareNoError;
             case kAudioLevelControlPropertyDecibelValue:
-                *((Float32*)outData) = Roomcut_ScalarToDB(vol); *outSize = sizeof(Float32); return kAudioHardwareNoError;
+                *((Float32*)outData) = roomcut_volume_scalar_to_db(vol); *outSize = sizeof(Float32); return kAudioHardwareNoError;
             case kAudioLevelControlPropertyDecibelRange: {
                 AudioValueRange* r = (AudioValueRange*)outData;
                 r->mMinimum = kRoomcut_MinVolumeDB; r->mMaximum = kRoomcut_MaxVolumeDB;
                 *outSize = sizeof(AudioValueRange); return kAudioHardwareNoError;
             }
             case kAudioLevelControlPropertyConvertScalarToDecibels:
-                *((Float32*)outData) = Roomcut_ScalarToDB(*((Float32*)outData)); *outSize = sizeof(Float32); return kAudioHardwareNoError;
+                *((Float32*)outData) = roomcut_volume_scalar_to_db(*((Float32*)outData)); *outSize = sizeof(Float32); return kAudioHardwareNoError;
             case kAudioLevelControlPropertyConvertDecibelsToScalar:
-                *((Float32*)outData) = Roomcut_DBToScalar(*((Float32*)outData)); *outSize = sizeof(Float32); return kAudioHardwareNoError;
+                *((Float32*)outData) = roomcut_volume_db_to_scalar(*((Float32*)outData)); *outSize = sizeof(Float32); return kAudioHardwareNoError;
             default: return kAudioHardwareUnknownPropertyError;
         }
     } else {
@@ -765,10 +754,39 @@ OSStatus Roomcut_GetPropertyDataSize(AudioServerPlugInDriverRef inDriver, AudioO
     }
 }
 
+/* Lists answer with as many items as the caller has room for; every other
+ * property is written whole, so the caller's buffer must hold all of it. */
+static Boolean Roomcut_IsListProperty(AudioObjectPropertySelector selector)
+{
+    switch (selector) {
+        case kAudioObjectPropertyOwnedObjects:
+        case kAudioObjectPropertyControlList:
+        case kAudioPlugInPropertyBoxList:
+        case kAudioPlugInPropertyDeviceList:
+        case kAudioBoxPropertyDeviceList:
+        case kAudioDevicePropertyRelatedDevices:
+        case kAudioDevicePropertyStreams:
+        case kAudioDevicePropertyAvailableNominalSampleRates:
+        case kAudioStreamPropertyAvailableVirtualFormats:
+        case kAudioStreamPropertyAvailablePhysicalFormats:
+            return true;
+        default:
+            return false;
+    }
+}
+
 OSStatus Roomcut_GetPropertyData(AudioServerPlugInDriverRef inDriver, AudioObjectID inObjectID, pid_t inClientPID, const AudioObjectPropertyAddress* inAddress, UInt32 inQualifierDataSize, const void* inQualifierData, UInt32 inDataSize, UInt32* outDataSize, void* outData)
 {
     (void)inDriver; (void)inClientPID;
     if (inAddress == NULL || outDataSize == NULL || outData == NULL) return kAudioHardwareIllegalOperationError;
+    if (!Roomcut_IsListProperty(inAddress->mSelector)) {
+        UInt32 needed = 0;
+        if (Roomcut_GetPropertyDataSize(inDriver, inObjectID, inClientPID, inAddress,
+                                        inQualifierDataSize, inQualifierData, &needed) == kAudioHardwareNoError
+            && inDataSize < needed) {
+            return kAudioHardwareBadPropertySizeError;
+        }
+    }
     switch (inObjectID) {
         case kObjectID_PlugIn:        return PlugIn_Get(inAddress, inQualifierDataSize, inQualifierData, inDataSize, outDataSize, outData);
         case kObjectID_Box:           return Box_Get(inAddress, inDataSize, outDataSize, outData);
@@ -809,7 +827,7 @@ OSStatus Roomcut_SetPropertyData(AudioServerPlugInDriverRef inDriver, AudioObjec
                 newScalar = *((const Float32*)inData);
             } else if (inAddress->mSelector == kAudioLevelControlPropertyDecibelValue) {
                 if (inDataSize < sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
-                newScalar = Roomcut_DBToScalar(*((const Float32*)inData));
+                newScalar = roomcut_volume_db_to_scalar(*((const Float32*)inData));
             } else {
                 return kAudioHardwareUnknownPropertyError;
             }

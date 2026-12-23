@@ -7,6 +7,13 @@
 #include <cstring>
 
 namespace roomcut {
+namespace {
+// The host lets a client run IO buffers of up to 4096 frames (measured on
+// macOS 27: every device whose timestamp period is 12288 or more reports that
+// maximum), and the ring refuses a buffer it cannot take whole. Twice that
+// leaves room for the standing backlog on top.
+constexpr uint32_t kMinRingFrames = 8192u;
+}
 
 bool engineNegotiateHello(const RoomcutHelloRequest& request, RoomcutFormatNegotiation& granted) {
     if (!roomcut_hello_request_valid(&request)) return false;
@@ -23,6 +30,7 @@ bool engineNegotiateHello(const RoomcutHelloRequest& request, RoomcutFormatNegot
         capacity = ROOMCUT_DEFAULT_CAPACITY_FRAMES;
     // Keep the existing ~85 ms jitter cushion at high sample rates.
     while (capacity < result.sampleRate / 12u && capacity < 65536u) capacity <<= 1;
+    while (capacity < kMinRingFrames) capacity <<= 1;
     result.capacityFrames = capacity;
     granted = result;
     return true;

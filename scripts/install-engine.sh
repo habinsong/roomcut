@@ -50,6 +50,8 @@ if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
 fi
 
 mkdir -p "${ENGINE_DIR}" "${LOG_DIR}"
+# Readable by the user so diagnostics (collect-logs.sh) can copy the engine logs.
+chmod 0755 "${LOG_DIR}"
 touch "${OUT_LOG}" "${ERR_LOG}"
 chown root:wheel "${OUT_LOG}" "${ERR_LOG}"
 chmod 0644 "${OUT_LOG}" "${ERR_LOG}"

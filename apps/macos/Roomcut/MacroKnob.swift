@@ -68,6 +68,10 @@ struct MacroKnob: View {
 
             captionView
         }
+        // Leaving while the field is open must not leave the event monitor behind.
+        .onDisappear {
+            if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title) " + L("매크로", "macro", "マクロ", "macro", "Makro"))
         .accessibilityValue(dbLabel(db))
@@ -129,8 +133,12 @@ struct MacroKnob: View {
         editing = false
         fieldFocused = false
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
-        let cleaned = draft.replacingOccurrences(of: "dB", with: "").trimmingCharacters(in: .whitespaces)
-        guard let v = Double(cleaned) else { return }
+        // French and German type "3,5"; a pasted value can carry a true minus sign.
+        let cleaned = draft.replacingOccurrences(of: "dB", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: ",", with: ".")
+            .replacingOccurrences(of: "\u{2212}", with: "-")
+            .trimmingCharacters(in: .whitespaces)
+        guard let v = Double(cleaned), v.isFinite else { return }
         onSetDb(max(-6, min(6, v)))
     }
 

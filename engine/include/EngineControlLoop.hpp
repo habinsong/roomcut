@@ -14,15 +14,17 @@
 #define ROOMCUT_ENGINE_CONTROL_LOOP_HPP
 
 #include "EngineRuntime.hpp"
+#include "DriverSender.hpp"
 
 namespace {
 
 class EngineControlLoop {
 public:
     EngineControlLoop(EngineContext& context, EngineSoundState& soundState, EngineStateStore& store,
-                      PersistentState& persistent, const char* dumpTo, mach_port_t servicePort)
+                      PersistentState& persistent, const char* dumpTo, mach_port_t servicePort,
+                      bool onlyDriverHost)
         : ctx(context), sound(soundState), stateStore(store), pstate(persistent), dumpPath(dumpTo),
-          service(servicePort), savedRealUID(persistent.realOutputUID),
+          service(servicePort), verifyDriver(onlyDriverHost), coreAudio(coreAudioUID()), savedRealUID(persistent.realOutputUID),
           preferredOutputUID(persistent.preferredOutputUID), keepRoomcutDefault(persistent.keepRoomcutDefault) {
         trackRealDefault();
 
@@ -52,13 +54,15 @@ public:
 
     void run() {
         while (ctx.running.load(std::memory_order_relaxed)) {
-            RxBuffer rx;
-            std::memset(&rx, 0, sizeof(rx));
+            // Room past the largest message for the sender's audit trailer.
+            struct { RxBuffer body; mach_msg_audit_trailer_t trailer; } received;
+            std::memset(&received, 0, sizeof(received));
+            RxBuffer& rx = received.body;
 
             // Receive with a timeout so the signal-driven `running` flag is polled.
             const kern_return_t kr = mach_msg(&rx.hello.request.header,
-                                              MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                                              0, sizeof(rx), service,
+                                              MACH_RCV_MSG | MACH_RCV_TIMEOUT | kReceiveSenderTrailer,
+                                              0, sizeof(received), service,
                                               500 /* ms */, MACH_PORT_NULL);
             betweenMessages();
 
@@ -354,7 +358,21 @@ private:
         }
     }
 
+    // Whether this message came from the driver's host process. A dev-registered
+    // service (no launchd) also answers the out-of-sandbox driver simulator.
+    bool fromDriver(const mach_msg_header_t& header) const {
+        if (!verifyDriver) return true;
+        uid_t euid = 0;
+        return senderEuid(header, euid) && isDriverHost(euid, coreAudio);
+    }
+
     void onHello(RxBuffer& rx) {
+        if (!fromDriver(rx.hello.request.header)) {
+            if (!refusedHello) std::fprintf(stderr, "[engine] HELLO refused: not sent by the audio driver host\n");
+            refusedHello = true;
+            mach_msg_destroy(&rx.hello.request.header);
+            return;
+        }
         const RoomcutHelloRequest& req = rx.hello.request;
         RoomcutFormatNegotiation granted{};
         if (!engineNegotiateHello(req, granted)) {
@@ -397,7 +415,7 @@ private:
         // Open (but don't start) the real output device BEFORE replying:
         // the producer starts writing the moment the reply lands, and
         // AudioUnit open/initialize is slow enough (~100ms+) that an
-        // after-reply open let the 4096-frame ring fill and drop the
+        // after-reply open let a 4096-frame ring fill and drop the
         // first chunks (observed: dropped=2560 in the first audible
         // test). Prepare the DSP chain at the DEVICE rate (what we
         // actually output); a device/ring SR mismatch is handled by the
@@ -530,7 +548,9 @@ private:
             mach_msg_destroy(&rx.health.request.header);
             return;
         }
-        driverFeed.heartbeat(std::chrono::steady_clock::now());
+        // Anyone may ask whether the engine is alive (roomcutctl health); only
+        // the driver's beats count towards it being alive.
+        if (fromDriver(hreq.header)) driverFeed.heartbeat(std::chrono::steady_clock::now());
         const auto coarse = presentedEngineState(ctx.lifecycle.load(),
             ctx.bypassRequested.load(std::memory_order_relaxed), ctx.safeBypass.load(std::memory_order_relaxed));
         // Carry the real output device's rates so the driver can correct
@@ -539,7 +559,20 @@ private:
         uint32_t hbRates[ROOMCUT_MAX_RATES];
         AudioDeviceID hbDev = output.running() ? output.deviceID() : pickOutput();
         uint32_t hbRateCount = deviceAvailableSampleRates(hbDev, hbRates, ROOMCUT_MAX_RATES);
-        const kern_return_t kr = heartbeatRespond(hreq, static_cast<uint32_t>(coarse), hbRates, hbRateCount);
+        // Steer the driver's clock to the output device and tell it how far the
+        // speaker is behind it, for players keeping picture and sound together.
+        int32_t clockPpb = 0;
+        uint32_t latencyUs = 0;
+        if (output.running() && ringSR != 0 && region.valid()) {
+            const OutputTiming timing = outputTiming(output.deviceID());
+            const uint32_t cushion = RingPacer::cushion(ringSR, region.header()->capacityFrames);
+            clockPpb = clockAdjustPpb(timing.actualRate, timing.nominalRate, ctx.pacer.slack(), cushion, ringSR);
+            if (timing.nominalRate > 0)
+                latencyUs = static_cast<uint32_t>(std::llround(1.0e6 *
+                    ((double)cushion / ringSR + ctx.engineLatencyMs / 1000.0 + timing.latencyFrames / timing.nominalRate)));
+        }
+        const kern_return_t kr = heartbeatRespond(hreq, static_cast<uint32_t>(coarse), hbRates, hbRateCount,
+                                                  clockPpb, latencyUs);
         if (kr != KERN_SUCCESS) {
             std::fprintf(stderr, "[engine] heartbeatRespond failed: %d\n", kr);
         }
@@ -760,6 +793,10 @@ private:
     PersistentState&   pstate;
     const char* const  dumpPath;
     const mach_port_t  service;
+
+    bool          verifyDriver;        // refuse HELLOs from anyone but the driver host
+    uid_t         coreAudio;
+    bool          refusedHello = false;
 
     // The region + output device must outlive the render callback; owned here.
     RingRegion    region;

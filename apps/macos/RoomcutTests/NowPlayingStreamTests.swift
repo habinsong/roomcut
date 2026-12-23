@@ -88,4 +88,58 @@ final class NowPlayingStreamTests: XCTestCase {
         XCTAssertEqual(clock.position(playing: true, rate: 1, duration: 200, now: base), 30,
                        "the bar holds instead of jumping backwards")
     }
+
+    // The helper's pipe stays readable forever once it closes; the handler has
+    // to take itself off or it spins one core.
+    func testTheReaderStopsListeningWhenTheHelperExits() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/echo")
+        process.arguments = ["ready"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        let received = OutputCollector()
+        NowPlayingPipe.read(pipe.fileHandleForReading) { received.append($0) }
+        try process.run()
+        process.waitUntilExit()
+
+        let deadline = Date().addingTimeInterval(5)
+        while pipe.fileHandleForReading.readabilityHandler != nil, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertNil(pipe.fileHandleForReading.readabilityHandler)
+        XCTAssertEqual(received.text, "ready\n")
+    }
+
+    func testAHelperThatDiesRightAwayIsRestartedOnce() {
+        var policy = NowPlayingRestartPolicy()
+        let start = Date()
+        policy.started(at: start)
+        XCTAssertTrue(policy.shouldRestart(at: start.addingTimeInterval(1)))
+        policy.started(at: start.addingTimeInterval(1))
+        XCTAssertFalse(policy.shouldRestart(at: start.addingTimeInterval(2)))
+    }
+
+    func testAHelperThatRanForAWhileCanBeRestartedAgain() {
+        var policy = NowPlayingRestartPolicy()
+        let start = Date()
+        policy.started(at: start)
+        XCTAssertTrue(policy.shouldRestart(at: start.addingTimeInterval(5)))
+        policy.started(at: start.addingTimeInterval(5))
+        XCTAssertTrue(policy.shouldRestart(at: start.addingTimeInterval(5 + NowPlayingRestartPolicy.stableAfter)))
+    }
+}
+
+private final class OutputCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func append(_ chunk: Data) {
+        lock.lock(); defer { lock.unlock() }
+        data.append(chunk)
+    }
+
+    var text: String {
+        lock.lock(); defer { lock.unlock() }
+        return String(decoding: data, as: UTF8.self)
+    }
 }

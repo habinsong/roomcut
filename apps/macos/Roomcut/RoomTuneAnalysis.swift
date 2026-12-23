@@ -48,7 +48,7 @@ public enum RoomTuneAnalysis {
     public static func analyze(responses: [[(freq: Double, db: Double)]],
                         strength: RoomTuneStrength) -> RoomTuneResult {
         guard let first = responses.first(where: { !$0.isEmpty }) else {
-            return RoomTuneResult(bands: [], response: [], summary: "측정 데이터가 없습니다")
+            return RoomTuneResult(bands: [], response: [], summary: L("측정 데이터가 없습니다", "No measurement data", "測定データがありません", "Aucune donnée de mesure", "Keine Messdaten"))
         }
         // Per-band median across runs — rejects a single noisy/AGC'd measurement.
         var median: [(freq: Double, db: Double)] = []
@@ -89,8 +89,8 @@ public enum RoomTuneAnalysis {
                            freqHz: peak.freq, gainDb: -min(peak.dev, strength.maxCutDb), q: 2.0)
         }
         let summary = bands.isEmpty
-            ? "\(responses.count)회 측정에서 공통으로 줄일 피크를 찾지 못했습니다."
-            : "\(responses.count)회 공통: " + bands.map {
+            ? L("\(responses.count)회 측정에서 공통으로 줄일 피크를 찾지 못했습니다.", "No peak common to the \(responses.count) runs needs cutting.", "\(responses.count)回の測定に共通する下げるべきピークはありません。", "Aucun pic commun aux \(responses.count) mesures à atténuer.", "Keine gemeinsame Spitze aus \(responses.count) Messungen zum Absenken.")
+            : L("\(responses.count)회 공통: ", "Common to \(responses.count) runs: ", "\(responses.count)回共通: ", "Commun aux \(responses.count) mesures : ", "Gemeinsam in \(responses.count) Messungen: ") + bands.map {
                 "\(Int($0.freqHz.rounded()))Hz \(String(format: "%.1f", $0.gainDb))dB"
               }.joined(separator: " · ")
         return RoomTuneResult(bands: Array(bands), response: median, summary: summary)

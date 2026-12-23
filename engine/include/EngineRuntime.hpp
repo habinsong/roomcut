@@ -41,12 +41,14 @@
 #include "RenderProgressWatchdog.hpp"
 #include "DeviceWatcher.hpp"
 #include "VolumeController.hpp"
+#include "RingPacer.hpp"
 #include "RingRegion.hpp"
 
 #include "dsp/DSPChain.hpp"
 #include "presets/BuiltinPresets.hpp"
 #include "presets/PresetValidator.hpp"
 
+#include <mach/mach_time.h>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -107,6 +109,8 @@ struct EngineContext {
     std::atomic<uint32_t>  renderPeakBits{0};   // float bits of the last block's peak
     std::atomic<uint64_t>  framesRendered{0};
     std::atomic<uint64_t>  renderUnderruns{0};  // output pulled more than the ring had
+    RingPacer              pacer;               // render thread; slack read by control
+    double                 ringFramesPerTick = 0; // host ticks -> ring frames, set with the output stopped
     VolumeController      volume;              // serialized hardware control + atomic render gain
 
     // Phase 5 bypass (docs/05-recovery). Manual bypass crossfades via
@@ -185,8 +189,16 @@ uint32_t ringInput(void* vctx, float* dst, uint32_t inFrames, uint32_t channels)
     auto* ctx = static_cast<EngineContext*>(vctx);
     auto lease = ctx->ring.borrow();
     RoomcutRingHeader* h = lease.get();
-    return h != nullptr && h->channels == channels
-        ? roomcut_ring_read(h, dst, inFrames) : 0;
+    if (h == nullptr || h->channels != channels) return 0;
+    const uint32_t available = roomcut_ring_readable(h);
+    const uint32_t block = __atomic_load_n(&h->writeFrames, __ATOMIC_RELAXED);
+    const uint64_t written = __atomic_load_n(&h->hostTimeAtWrite, __ATOMIC_RELAXED);
+    const uint64_t now = mach_absolute_time();
+    const double ahead = now > written ? static_cast<double>(now - written) * ctx->ringFramesPerTick : 0.0;
+    if (const uint32_t skip = ctx->pacer.observe(available, inFrames, h->capacityFrames,
+                                                 written != 0 ? block : 0, ahead))
+        roomcut_ring_skip(h, skip);
+    return roomcut_ring_read(h, dst, inFrames);
 }
 
 // CoreAudio adapter: apply control updates, render, then publish meters/taps.
@@ -371,6 +383,10 @@ OSStatus openOutputOn(EngineContext& ctx, OutputDevice& output,
         output.close();
         return kAudioHardwareUnspecifiedError;
     }
+    ctx.pacer.prepare(ringSR);
+    mach_timebase_info_data_t timebase{};
+    mach_timebase_info(&timebase);
+    ctx.ringFramesPerTick = static_cast<double>(timebase.numer) / timebase.denom * 1.0e-9 * ringSR;
     ctx.engineLatencyMs = ctx.render.latencySeconds() * 1000.0;
     if (ctx.render.ratio() != 1.0) {
         std::fprintf(stderr,
@@ -381,6 +397,40 @@ OSStatus openOutputOn(EngineContext& ctx, OutputDevice& output,
             "[engine] device sr=%u == ring sr; bit-exact passthrough (no resampling)\n", ringSR);
     }
     return noErr;
+}
+
+// The output device's rates and the delay it adds after the engine hands it a
+// block (its latency, safety offset and first stream's latency). Its buffer is
+// left out: the driver's writes arrive about one buffer ahead of their sample
+// time, so the two roughly cancel.
+struct OutputTiming {
+    double nominalRate = 0, actualRate = 0;
+    uint32_t latencyFrames = 0;
+};
+
+OutputTiming outputTiming(AudioDeviceID device) {
+    OutputTiming timing;
+    if (device == kAudioObjectUnknown) return timing;
+    auto value = [](AudioObjectID object, AudioObjectPropertySelector selector,
+                    AudioObjectPropertyScope scope, auto& out) {
+        const AudioObjectPropertyAddress address{selector, scope, kAudioObjectPropertyElementMain};
+        UInt32 size = sizeof(out);
+        return AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &out) == noErr;
+    };
+    value(device, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, timing.nominalRate);
+    value(device, kAudioDevicePropertyActualSampleRate, kAudioObjectPropertyScopeGlobal, timing.actualRate);
+    // The IO buffer counts too: output is written that far ahead of time (on
+    // NK1, 512 frames of buffer + 98 of safety offset = 608 ahead).
+    UInt32 latency = 0, safety = 0, stream = 0, buffer = 0;
+    value(device, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, buffer);
+    value(device, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput, latency);
+    value(device, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput, safety);
+    AudioStreamID first = kAudioObjectUnknown;
+    if (value(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, first) &&
+        first != kAudioObjectUnknown)
+        value(first, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal, stream);
+    timing.latencyFrames = latency + safety + stream + buffer;
+    return timing;
 }
 
 // If the system default output is Roomcut's own device, point it back at a

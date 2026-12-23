@@ -65,7 +65,7 @@ sudo bash scripts/install-driver.sh
 - **Format audio** : Stéréo 2 canaux uniquement (les flux multicanaux sont automatiquement mixés par macOS).
 - **Traitement global** : S'applique à l'ensemble du système ; le filtrage application par application n'est pas pris en charge.
 - **Démon d'arrière-plan** : Le moteur DSP fonctionne comme un démon système (`RoomcutAudioEngine`), assurant la continuité audio même lorsque la fenêtre est fermée.
-- **Confidentialité** : Aucun signal audio ne quitte votre Mac. Les accès réseau sont strictement limités à la récupération des paroles (LRCLIB).
+- **Confidentialité** : Aucun signal audio ne quitte votre Mac. Les accès réseau sont strictement limités à la récupération des paroles (LRCLIB), désactivable dans les réglages.
 
 ## Désinstallation
 

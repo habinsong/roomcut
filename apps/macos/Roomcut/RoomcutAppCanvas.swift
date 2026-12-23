@@ -313,7 +313,7 @@ struct RoomcutAppCanvas: View {
         case .space:    SpaceTab(model: model)
         case .tune:     RoomTuneTab(model: model, measurement: roomTune)
         case .inspect:  InspectTab(model: model, meters: model.meters)
-        case .settings: SettingsTab(model: model)
+        case .settings: SettingsTab(model: model, monitor: monitor)
         }
     }
 
@@ -327,7 +327,7 @@ struct RoomcutAppCanvas: View {
                 .background(RoomcutTokens.red.opacity(0.92), in: Capsule())
                 .padding(.top, 54)
                 .transition(.move(edge: .top).combined(with: .opacity))
-                .accessibilityLabel("오류: \(banner)")
+                .accessibilityLabel(L("오류: \(banner)", "Error: \(banner)", "エラー: \(banner)", "Erreur : \(banner)", "Fehler: \(banner)"))
         }
     }
 

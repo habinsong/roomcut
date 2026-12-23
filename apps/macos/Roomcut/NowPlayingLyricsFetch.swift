@@ -10,6 +10,35 @@ import RoomcutPresentationCore
 extension NowPlayingMonitor {
     // MARK: Lyrics (LRCLIB, cached per track)
 
+    static let lyricsEnabledKey = "roomcut.lyrics.enabled"
+
+    // On unless turned off in Settings. Asking LRCLIB sends the track's title and
+    // artist off the Mac, which is why it can be.
+    var lyricsEnabled: Bool {
+        UserDefaults.standard.object(forKey: Self.lyricsEnabledKey) as? Bool ?? true
+    }
+
+    func setLyricsEnabled(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: Self.lyricsEnabledKey)
+        currentLyric = nil
+        nextLyric = nil
+        guard on, let snap = snapshot else {
+            lyrics.stop()
+            return
+        }
+        lyrics.trackChanged(to: lyricsTrack(snap))
+        startAdjacentLyricsPrefetch(for: snap.trackKey)
+    }
+
+    // A new track: look its words up, or clear the old ones when lyrics are off.
+    func lyricsTrackChanged(to snap: Snapshot) {
+        guard lyricsEnabled else {
+            lyrics.stop()
+            return
+        }
+        lyrics.trackChanged(to: lyricsTrack(snap))
+    }
+
     // 0.3 s so the line lands promptly; only recomputes and publishes on change.
     // Cheap no-op when the current track has no lyrics.
     func startLyricTimer() {
@@ -44,11 +73,12 @@ extension NowPlayingMonitor {
     }
 
     func scheduleLyricsFetch(for snap: Snapshot) {
+        guard lyricsEnabled else { return }
         lyrics.schedule(for: lyricsTrack(snap))
     }
 
     func startAdjacentLyricsPrefetch(for currentTrackKey: String) {
-        guard snapshot?.trackKey == currentTrackKey else { return }
+        guard lyricsEnabled, snapshot?.trackKey == currentTrackKey else { return }
 
         let requests: [LRCLIBTrackRequest] = adjacencyStore.items(around: currentTrackKey).compactMap { item in
             guard item.trackKey != currentTrackKey else { return nil }

@@ -208,11 +208,11 @@ static void requestBoundaries() {
         CHECK(negotiated.sampleRate == (variant == 0 ? 48000u : 123u), "failed negotiation preserves prior format");
         if (variant == 0) {
             struct Case { uint32_t rate, requestedCapacity, expectedRate, expectedCapacity; };
-            for (const auto sample : {Case{44100, 256, 44100, 4096}, Case{48000, 1024, 48000, 4096},
+            for (const auto sample : {Case{44100, 256, 44100, 8192}, Case{48000, 1024, 48000, 8192},
                 Case{96000, 4096, 96000, 8192}, Case{192000, 4096, 192000, 16384},
-                Case{768000, 4096, 768000, 65536}, Case{8000, 256, 8000, 1024},
-                Case{0, 300, 48000, 4096}, Case{999999, 65536, 48000, 65536},
-                Case{48000, 65537, 48000, 4096}}) {
+                Case{768000, 4096, 768000, 65536}, Case{8000, 256, 8000, 8192},
+                Case{0, 300, 48000, 8192}, Case{999999, 65536, 48000, 65536},
+                Case{48000, 65537, 48000, 8192}}) {
                 auto preference = received.request;
                 preference.requested.sampleRate = sample.rate;
                 preference.requested.capacityFrames = sample.requestedCapacity;
@@ -223,7 +223,7 @@ static void requestBoundaries() {
                 preference.requested.latencyClass = ROOMCUT_LATENCY_LOW;
                 CHECK(engineNegotiateHello(preference, negotiated), "valid envelope still negotiates unsupported preferences");
                 CHECK(negotiated.sampleRate == sample.expectedRate && negotiated.capacityFrames == sample.expectedCapacity,
-                      "sample-rate fallback and high-rate jitter cushion retain established behavior");
+                      "sample-rate fallback, high-rate jitter cushion and room for the largest IO buffer");
                 CHECK(negotiated.channels == 2 && negotiated.channelLayout == ROOMCUT_LAYOUT_STEREO &&
                       negotiated.internalFormat == ROOMCUT_INTERNAL_FORMAT_F32 &&
                       negotiated.bufferFrameSize == 256 && negotiated.latencyClass == ROOMCUT_LATENCY_LOW,

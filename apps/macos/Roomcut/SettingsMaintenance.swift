@@ -11,29 +11,54 @@ extension SettingsTab {
     // Native Liquid-Glass action button that clears the on-disk synced-lyrics cache.
     var lyricsCacheControl: some View {
         GlassEffectContainer(spacing: 5) {
-            Button { clearLyricsCache() } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: lyricsCacheCleared ? "checkmark.circle.fill" : "trash")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(lyricsCacheCleared ? RoomcutTokens.green : RoomcutTokens.amber)
-                    Text(lyricsCacheCleared
-                         ? L("초기화 완료", "Cleared", "クリア完了", "Effacé", "Geleert")
-                         : L("가사 캐시 초기화", "Clear Lyrics Cache", "歌詞キャッシュを消去",
-                             "Vider le cache des paroles", "Lyrik-Cache leeren"))
+            HStack(spacing: 0) {
+                Button { clearLyricsCache() } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: lyricsCacheCleared ? "checkmark.circle.fill" : "trash")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(lyricsCacheCleared ? RoomcutTokens.green : RoomcutTokens.amber)
+                        Text(lyricsCacheCleared
+                             ? L("초기화 완료", "Cleared", "クリア完了", "Effacé", "Geleert")
+                             : L("가사 캐시 초기화", "Clear Lyrics Cache", "歌詞キャッシュを消去",
+                                 "Vider le cache des paroles", "Songtext-Cache leeren"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(RoomcutTokens.textPrimary(scheme))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 8)
+                        Text(lyricsCacheCount > 0 ? songCountLabel(lyricsCacheCount)
+                             : L("비어 있음", "Empty", "空", "Vide", "Leer"))
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(lyricsCacheCount == 0)
+
+                Divider().frame(height: 18)
+
+                // Lyrics come from LRCLIB, so asking for them can be turned off.
+                HStack(spacing: 8) {
+                    Text(L("가사", "Lyrics", "歌詞", "Paroles", "Songtexte"))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(RoomcutTokens.textPrimary(scheme))
-                    Spacer(minLength: 8)
-                    Text(lyricsCacheCount > 0 ? songCountLabel(lyricsCacheCount)
-                         : L("비어 있음", "Empty", "空", "Vide", "Leer"))
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    settingsSwitch(
+                        Binding(get: { lyricsEnabled },
+                                set: { lyricsEnabled = $0; monitor.setLyricsEnabled($0) }),
+                        label: L("온라인 가사 표시", "Show Online Lyrics", "オンライン歌詞を表示",
+                                 "Afficher les paroles en ligne", "Online-Songtexte anzeigen"))
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 14)
+                .help(L("재생 중인 곡의 가사를 lrclib.net에서 가져옵니다",
+                        "Fetches lyrics for the playing song from lrclib.net",
+                        "再生中の曲の歌詞を lrclib.net から取得します",
+                        "Récupère les paroles du morceau en cours sur lrclib.net",
+                        "Lädt den Songtext des laufenden Titels von lrclib.net"))
             }
-            .buttonStyle(.plain)
-            .disabled(lyricsCacheCount == 0)
         }
         .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 12).padding(.vertical, 6)
@@ -199,10 +224,13 @@ extension SettingsTab {
         do {
             if on { try SMAppService.mainApp.register() }
             else { try SMAppService.mainApp.unregister() }
-            launchAtLogin = on
         } catch {
-            launchAtLogin = SMAppService.mainApp.status == .enabled
+            // The status below says what actually happened.
         }
+        let status = SMAppService.mainApp.status
+        launchAtLogin = status == .enabled
+        // Turned off in System Settings before: only the user can allow it again.
+        if on, status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
 
 }

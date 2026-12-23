@@ -51,7 +51,7 @@ typedef struct {
     uint32_t capacityFrames;   /* power of two */
     uint32_t channels;         /* ROOMCUT_MVP_CHANNELS for MVP */
     uint32_t sampleRate;       /* current SR, e.g. 48000 */
-    uint32_t _pad0;
+    uint32_t writeFrames;      /* frames in the latest write; 0 from an older producer */
 
     /* Producer-owned. */
     volatile uint64_t writeIndex;     /* total frames ever written */

@@ -361,6 +361,35 @@ target_compile_options(test_device_policy PRIVATE -Wall -Wextra)
 
 add_test(NAME device_policy COMMAND test_device_policy)
 
+# Ring pacer + driver clock correction, simulated for hours.
+add_executable(test_ring_pacer ${CMAKE_SOURCE_DIR}/engine/tests/test_ring_pacer.cpp)
+target_include_directories(test_ring_pacer PRIVATE ${CMAKE_SOURCE_DIR}/engine/include)
+target_compile_options(test_ring_pacer PRIVATE -Wall -Wextra)
+add_test(NAME ring_pacer COMMAND test_ring_pacer)
+set_tests_properties(ring_pacer PROPERTIES TIMEOUT 60)
+
+# The HELLO sender check: the audit trailer of real Mach messages.
+add_executable(test_driver_sender ${CMAKE_SOURCE_DIR}/engine/tests/test_driver_sender.cpp)
+target_include_directories(test_driver_sender PRIVATE ${CMAKE_SOURCE_DIR}/engine/include)
+target_link_libraries(test_driver_sender PRIVATE bsm)
+target_compile_options(test_driver_sender PRIVATE -Wall -Wextra)
+add_test(NAME driver_sender COMMAND test_driver_sender)
+set_tests_properties(driver_sender PROPERTIES TIMEOUT 20)
+
+# The driver's property model and clock, called directly with no coreaudiod and
+# a stub transport (it must never reach a running engine).
+add_executable(test_driver_model
+  ${CMAKE_SOURCE_DIR}/core/tests/test_driver_model.c
+  ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutPlugIn.c
+  ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutProperties.c
+  ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutIO.c)
+target_include_directories(test_driver_model PRIVATE ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/include)
+target_link_libraries(test_driver_model PRIVATE roomcut_protocol Threads::Threads
+  ${TEST_CoreAudio_FRAMEWORK} ${TEST_CoreFoundation_FRAMEWORK})
+target_compile_options(test_driver_model PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME driver_model COMMAND test_driver_model)
+set_tests_properties(driver_model PROPERTIES TIMEOUT 30)
+
 # Volume ramp: per-sample linear interpolation eliminates zipper noise
 # (ENGINE_AUDIT.md #6). Pure math — no CoreAudio/IPC.
 add_executable(test_volume_ramp
@@ -434,7 +463,7 @@ add_executable(test_device_services
   ${CMAKE_SOURCE_DIR}/engine/src/VolumeController.cpp)
 target_include_directories(test_device_services PRIVATE ${CMAKE_SOURCE_DIR}/engine/include)
 target_compile_options(test_device_services PRIVATE -Wall -Wextra -fblocks)
-target_link_libraries(test_device_services PRIVATE Threads::Threads)
+target_link_libraries(test_device_services PRIVATE roomcut_protocol Threads::Threads)
 add_test(NAME device_services COMMAND test_device_services)
 set_tests_properties(device_services PROPERTIES TIMEOUT 30)
 

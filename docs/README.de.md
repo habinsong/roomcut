@@ -75,7 +75,7 @@ sudo bash scripts/uninstall-driver.sh
 
 ## Datenschutz
 
-Roomcut verarbeitet alle Audiodaten ausschließlich lokal auf dem Gerät. Es werden keinerlei Audiodaten oder Nutzungsstatistiken übertragen. Lediglich die synchrone Songtext-Suche fragt Metadaten (Titel, Interpret) über die offene API von LRCLIB ab und speichert sie lokal im Cache.
+Roomcut verarbeitet alle Audiodaten ausschließlich lokal auf dem Gerät. Es werden keinerlei Audiodaten oder Nutzungsstatistiken übertragen. Lediglich die synchrone Songtext-Suche fragt Metadaten (Titel, Interpret) über die offene API von LRCLIB ab und speichert sie lokal im Cache; sie lässt sich in den Einstellungen abschalten.
 
 ## Lizenz
 

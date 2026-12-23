@@ -21,13 +21,16 @@ final class DeviceCommandWriter {
         var affectsControls: Bool { if case .claimDefault = self { return false }; return true }
         var failureMessage: String {
             switch self {
-            case .volume: return "볼륨을 변경하지 못했습니다"
-            case .balance: return "좌우 밸런스를 변경하지 못했습니다"
-            case .output: return "출력 장치를 변경하지 못했습니다"
-            case .format: return "출력 포맷을 변경하지 못했습니다"
-            case .master(let on): return on ? "Roomcut을 켜지 못했습니다" : "Roomcut을 끄지 못했습니다"
-            case .keepDefault: return "출력 고정을 변경하지 못했습니다"
-            case .claimDefault: return "Roomcut 출력을 선택하지 못했습니다"
+            case .volume: return L("볼륨을 변경하지 못했습니다", "Couldn't change the volume", "音量を変更できませんでした", "Impossible de modifier le volume", "Lautstärke konnte nicht geändert werden")
+            case .balance: return L("좌우 밸런스를 변경하지 못했습니다", "Couldn't change the balance", "左右バランスを変更できませんでした", "Impossible de modifier la balance", "Balance konnte nicht geändert werden")
+            case .output: return L("출력 장치를 변경하지 못했습니다", "Couldn't change the output device", "出力デバイスを変更できませんでした", "Impossible de changer de périphérique de sortie", "Ausgabegerät konnte nicht gewechselt werden")
+            case .format: return L("출력 포맷을 변경하지 못했습니다", "Couldn't change the output format", "出力フォーマットを変更できませんでした", "Impossible de modifier le format de sortie", "Ausgabeformat konnte nicht geändert werden")
+            case .master(let on):
+                return on
+                    ? L("Roomcut을 켜지 못했습니다", "Couldn't turn Roomcut on", "Roomcut をオンにできませんでした", "Impossible d'activer Roomcut", "Roomcut konnte nicht eingeschaltet werden")
+                    : L("Roomcut을 끄지 못했습니다", "Couldn't turn Roomcut off", "Roomcut をオフにできませんでした", "Impossible de désactiver Roomcut", "Roomcut konnte nicht ausgeschaltet werden")
+            case .keepDefault: return L("출력 고정을 변경하지 못했습니다", "Couldn't change Keep as Default Output", "デフォルト出力の保持を変更できませんでした", "Impossible de modifier la sortie par défaut conservée", "Die Standardausgabe-Einstellung konnte nicht geändert werden")
+            case .claimDefault: return L("Roomcut 출력을 선택하지 못했습니다", "Couldn't select Roomcut Output", "Roomcut 出力を選択できませんでした", "Impossible de sélectionner la sortie Roomcut", "Die Roomcut-Ausgabe konnte nicht ausgewählt werden")
             }
         }
     }

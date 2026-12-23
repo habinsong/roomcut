@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "roomcut_audio_format.h"
+#include "RoomcutClock.h"
 
 /* ---- Identity -------------------------------------------------------------
  * Keep these in sync with Info.plist and docs/02-driver.md. */
@@ -42,8 +43,14 @@ enum {
     kObjectID_Mute_Output_Master   = 6
 };
 
-/* Ring buffer / safety: number of frames the device claims as its IO ring. */
-#define kRoomcut_Device_RingSize    8192u
+/* PerformDeviceConfigurationChange actions: a sample rate on its own, or a new
+ * latency in microseconds tagged with this bit. */
+#define kRoomcut_ChangeLatency      (1ULL << 32)
+/* The first latency the engine measures is always reported. After that it is
+ * renegotiated only when it moves further than this: each change stops and
+ * restarts IO. */
+#define kRoomcut_LatencyStepUs      10000u
+#define kRoomcut_MaxLatencyUs       2000000u
 
 /* ---- Global state ---------------------------------------------------------
  * A single static device instance. Guarded by gPlugIn_StateMutex for anything
@@ -72,9 +79,14 @@ typedef struct {
     UInt64           ioRunnerCount;    /* number of started IO clients         */
     bool             ioIsRunning;
     Float64          hostTicksPerFrame;/* mach host ticks per audio frame      */
-    UInt64           anchorHostTime;   /* host time at IO start                */
-    Float64          anchorSampleTime; /* sample time at IO start              */
+    RoomcutZeroStamp zeroStamp;        /* last zero time stamp reported        */
+    Float64          rateScale;        /* engine's drift correction (1 = none) */
     UInt64           ztsSeed;          /* zero-timestamp seed                  */
+
+    /* Delay between this device and the speaker, reported so players can keep
+     * picture and sound together. Zero until the engine says otherwise. */
+    uint32_t         latencyUs;
+    uint32_t         pendingLatencyUs; /* requested from the host, not applied */
 } Roomcut_State;
 
 extern Roomcut_State gRoomcut;

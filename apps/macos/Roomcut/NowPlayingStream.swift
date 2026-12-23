@@ -42,6 +42,42 @@ public struct NowPlayingLineReader {
     }
 }
 
+// Reads a helper's pipe until it closes. At end of file `availableData` returns
+// nothing, and a handler left in place is called again at once, over and over:
+// a whole core spent on a helper that has already exited.
+public enum NowPlayingPipe {
+    public static func read(_ handle: FileHandle, onData: @escaping @Sendable (Data) -> Void) {
+        handle.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            onData(data)
+        }
+    }
+}
+
+// Whether to start the helper again after it exits on its own. A helper that
+// dies again right after being restarted is given up on; one that has run for a
+// while earns its next restart back.
+public struct NowPlayingRestartPolicy {
+    public static let stableAfter: TimeInterval = 60
+    private var retried = false
+    private var startedAt: Date?
+
+    public init() {}
+
+    public mutating func started(at moment: Date) { startedAt = moment }
+
+    public mutating func shouldRestart(at moment: Date) -> Bool {
+        if let startedAt, moment.timeIntervalSince(startedAt) >= Self.stableAfter { retried = false }
+        guard !retried else { return false }
+        retried = true
+        return true
+    }
+}
+
 // Where playback has got to between helper updates. The helper reports elapsed
 // time as of its own timestamp; this carries it forward so the position moves
 // once a second without asking the helper again.

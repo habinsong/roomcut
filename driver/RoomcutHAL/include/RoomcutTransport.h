@@ -51,6 +51,14 @@ typedef void (*Roomcut_RatesChangedFn)(const uint32_t* rates, uint32_t count);
 void Roomcut_TransportSetRatesChangedCallback(Roomcut_RatesChangedFn fn);
 
 /*
+ * Invoked on the worker thread after each heartbeat from an engine that reports
+ * timing: the drift correction for this device's clock, and the delay from here
+ * to the speaker (0 = unknown). Losing the engine reports (0, 0).
+ */
+typedef void (*Roomcut_TimingFn)(int32_t clockAdjustPpb, uint32_t latencyUs);
+void Roomcut_TransportSetTimingCallback(Roomcut_TimingFn fn);
+
+/*
  * Pure rate-selection policy (host-tested). Given the device's currently-set
  * nominal `current` and the real output device's supported `rates`, returns the
  * rate the device should run at: `current` if the device still supports it (so

@@ -64,7 +64,9 @@ kern_return_t heartbeatProbe(mach_port_t peerHealthPort,
 kern_return_t heartbeatRespond(const RoomcutHealthRequest& request,
                                uint32_t state,
                                const uint32_t* availableRates,
-                               uint32_t availableRateCount) {
+                               uint32_t availableRateCount,
+                               int32_t clockAdjustPpb,
+                               uint32_t latencyUs) {
     mach_port_t replyPort = request.header.msgh_remote_port;
     if (replyPort == MACH_PORT_NULL) {
         return KERN_INVALID_ARGUMENT;
@@ -80,6 +82,8 @@ kern_return_t heartbeatRespond(const RoomcutHealthRequest& request,
     reply.msgType                 = ROOMCUT_MSG_HEALTH_CHECK;
     reply.sequence                = request.sequence;
     reply.state                   = state;
+    reply.clockAdjustPpb          = clockAdjustPpb;
+    reply.latencyUs               = latencyUs;
 
     reply.availableRateCount = 0;
     if (availableRates != nullptr && availableRateCount > 0) {

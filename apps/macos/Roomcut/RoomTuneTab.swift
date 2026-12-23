@@ -1,9 +1,8 @@
 //
-// RoomTuneTab.swift — Phase 1 of iPhone Room Tune (replaces the old AI tab).
+// RoomTuneTab.swift — iPhone Room Tune (replaces the old AI tab).
 //
-// Detects an iPhone Continuity mic and guides the wired-first setup. Recording,
-// sweep playback, analysis and correction are Phase 2+ — the "측정 시작" action is
-// present but disabled here, with an honest "준비 중" state (no fake measurement).
+// Detects an iPhone Continuity mic, guides the wired-first setup, runs the sweep
+// measurement and offers the correction it produces.
 //
 import SwiftUI
 import AppKit

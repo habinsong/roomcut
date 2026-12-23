@@ -66,8 +66,8 @@ extension NowPlayingView {
         // The lyrics below pull the visual centre up; nudge the block down so the
         // Now Playing card lands on the true screen centre (Cover/Mesh only).
         .offset(y: big ? 52 : 0)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("재생 정보: \(title), \(source ?? fallbackSubtitle)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("재생 정보: \(title), \(source ?? fallbackSubtitle)", "Now playing: \(title), \(source ?? fallbackSubtitle)", "再生中: \(title), \(source ?? fallbackSubtitle)", "Lecture en cours : \(title), \(source ?? fallbackSubtitle)", "Aktuelle Wiedergabe: \(title), \(source ?? fallbackSubtitle)"))
     }
 
     // MARK: B (home) — full-bleed square artwork, metadata + controls stacked below
@@ -161,8 +161,8 @@ extension NowPlayingView {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("재생 정보: \(title), \(source ?? fallbackSubtitle)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("재생 정보: \(title), \(source ?? fallbackSubtitle)", "Now playing: \(title), \(source ?? fallbackSubtitle)", "再生中: \(title), \(source ?? fallbackSubtitle)", "Lecture en cours : \(title), \(source ?? fallbackSubtitle)", "Aktuelle Wiedergabe: \(title), \(source ?? fallbackSubtitle)"))
     }
 
     // The square artwork bleeds to the full width.
@@ -241,8 +241,8 @@ extension NowPlayingView {
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("재생 정보: \(title)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("재생 정보: \(title)", "Now playing: \(title)", "再生中: \(title)", "Lecture en cours : \(title)", "Aktuelle Wiedergabe: \(title)"))
     }
 
     var menuLikeStack: some View {

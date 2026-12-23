@@ -331,6 +331,8 @@ struct HomeTab: View {
                 .tint(RoomcutTokens.blue(scheme))
                 .environment(\.appearsActive, true)
                 .disabled(!model.hasVolumeControl)
+                .accessibilityLabel(L("Volume", "Volume", "音量", "Volume", "Lautstärke"))
+                .accessibilityValue(model.hasVolumeControl ? "\(Int((model.volume * 100).rounded()))%" : "—")
         }
     }
 

@@ -7,9 +7,13 @@ final class DeviceCommandTests: XCTestCase {
     private var suite = ""
     private var defaults: UserDefaults!
     override func setUp() async throws {
+        AppLanguage.systemOverride = .korean   // the wording is asserted below
         (suite, defaults) = makeTestDefaults(name)
     }
-    override func tearDown() async throws { defaults.removePersistentDomain(forName: suite) }
+    override func tearDown() async throws {
+        AppLanguage.systemOverride = nil
+        defaults.removePersistentDomain(forName: suite)
+    }
     private func waitUntil(_ predicate: () -> Bool) async throws {
         for _ in 0..<1000 {
             if predicate() { return }

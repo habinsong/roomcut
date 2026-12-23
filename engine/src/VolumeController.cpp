@@ -1,5 +1,6 @@
 #include "VolumeController.hpp"
 #include "DeviceVolume.hpp"
+#include "roomcut_volume.h"
 #include <algorithm>
 #include <cmath>
 
@@ -23,8 +24,10 @@ void VolumeController::apply(State& state, bool force) {
     state.lastScalar = scalar;
     const bool hardware = state.hardware.apply(scalar);
     state.retryHardware = !hardware;
-    state.renderGain.store((hardware && scalar > 0 ? 1.0f : scalar) * state.boost.load(std::memory_order_relaxed),
-                           std::memory_order_relaxed);
+    // Without a hardware volume the engine applies macOS's own curve; a silent
+    // scalar stays silent even when the hardware took the write.
+    const float software = hardware && scalar > 0 ? 1.0f : roomcut_volume_gain(scalar);
+    state.renderGain.store(software * state.boost.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
 void VolumeController::setSource(AudioDeviceID device) {

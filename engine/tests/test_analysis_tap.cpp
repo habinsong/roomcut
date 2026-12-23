@@ -1,6 +1,8 @@
 #include "AnalysisTap.hpp"
 #include "AnalysisWorker.hpp"
 #include <chrono>
+#include <cmath>
+#include <utility>
 #include <cstdio>
 #include <thread>
 #include <vector>
@@ -42,11 +44,36 @@ static void testPartialAndMultipleWindows() {
     tap.push(input.data() + 2048 * 2, 6145);
     CHECK(tap.readLatest(window) && window.endFrame == 8192 && coherent(window),
           "a slow consumer receives the most recent complete window");
-    tap.prepare(96000);
+    tap.prepare(44100);
     input = ramp(0, 2048);
     tap.push(input.data(), 2048);
     CHECK(tap.readLatest(window) && coherent(window), "format reset drops the partial old window");
-    CHECK(window.sampleRate == 96000 && window.generation == tap.generation(), "generation travels with data");
+    CHECK(window.sampleRate == 44100 && window.generation == tap.generation(), "generation travels with data");
+}
+
+// High rates are averaged down so the window keeps spanning the same time.
+static void testHighRatesAreAveragedDown() {
+    for (const auto& [rate, step] : {std::pair<uint32_t, uint32_t>{88200, 2}, {96000, 2}, {192000, 4},
+                                     {384000, 8}, {768000, 17}}) {
+        AnalysisTap tap;
+        tap.prepare(rate);
+        AnalysisWindow window;
+        const uint32_t frames = AnalysisWindow::kFrames * step;
+        const auto input = ramp(0, frames);
+        // Split unevenly, so an average spans two callbacks.
+        tap.push(input.data(), 1001);
+        tap.push(input.data() + 1001 * 2, frames - 1001);
+        CHECK(tap.readLatest(window), "one window per 2048 averaged frames");
+        CHECK(window.sampleRate == rate / step && window.endFrame == frames, "labelled with its effective rate");
+        CHECK(window.sampleRate >= 44100 && window.sampleRate < 88200, "always near 44.1-48 kHz");
+        bool averaged = true;
+        for (uint32_t f = 0; f < AnalysisWindow::kFrames; ++f) {
+            const float expected = static_cast<float>(f * step) + static_cast<float>(step - 1) / 2.0f;
+            averaged &= std::fabs(window.samples[f * 2] - expected) <= expected * 1e-6f + 1e-3f;
+            averaged &= window.samples[f * 2 + 1] == -window.samples[f * 2];
+        }
+        CHECK(averaged, "each frame is the mean of its input frames");
+    }
 }
 
 static void testConcurrentWrapAndFormatChanges() {
@@ -56,7 +83,7 @@ static void testConcurrentWrapAndFormatChanges() {
         uint64_t frame = 0;
         for (int block = 0; block < 32000; ++block) {
             if (block % 1000 == 0) {
-                tap.prepare(block % 2000 == 0 ? 48000 : 96000);
+                tap.prepare(block % 2000 == 0 ? 48000 : 44100);
                 frame = 0;
             }
             auto samples = ramp(frame, 257);
@@ -72,7 +99,7 @@ static void testConcurrentWrapAndFormatChanges() {
     do {
         if (tap.readLatest(window)) {
             valid &= coherent(window) && window.generation >= generation;
-            valid &= window.sampleRate == (window.generation % 2 ? 48000u : 96000u);
+            valid &= window.sampleRate == (window.generation % 2 ? 48000u : 44100u);
             generation = window.generation;
             ++reads;
             std::this_thread::yield();
@@ -91,8 +118,9 @@ static void testWorkerDoesNotSmoothAcrossFormats() {
                                          {96000u, 0.25f}, {384000u, 0.7f}}) {
         worker.prepare(rate);
         CHECK(!worker.snapshot().valid, "a format reset immediately hides old analysis");
-        std::vector<float> input(AnalysisWindow::kFrames * 2, amplitude);
-        worker.push(input.data(), AnalysisWindow::kFrames);
+        const uint32_t step = rate / 44100u;  // high rates are averaged down first
+        std::vector<float> input((size_t)AnalysisWindow::kFrames * step * 2, amplitude);
+        worker.push(input.data(), AnalysisWindow::kFrames * step);
         AnalysisSnapshot snapshot;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         do {
@@ -100,7 +128,7 @@ static void testWorkerDoesNotSmoothAcrossFormats() {
             if (snapshot.valid) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         } while (std::chrono::steady_clock::now() < deadline);
-        CHECK(snapshot.valid && snapshot.sampleRate == rate, "worker publishes the new format");
+        CHECK(snapshot.valid && snapshot.sampleRate == rate / step, "worker publishes the new format");
         CHECK(std::abs(snapshot.rmsDb - 20 * std::log10(amplitude)) < 0.01,
               "new generations do not inherit the old level's smoothing");
     }
@@ -112,6 +140,7 @@ static void testWorkerDoesNotSmoothAcrossFormats() {
 
 int main() {
     testPartialAndMultipleWindows();
+    testHighRatesAreAveragedDown();
     testConcurrentWrapAndFormatChanges();
     testWorkerDoesNotSmoothAcrossFormats();
     if (failures == 0) std::puts("all analysis handoff tests passed");

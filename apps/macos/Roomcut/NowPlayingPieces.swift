@@ -68,8 +68,8 @@ extension NowPlayingView {
         }
         .frame(height: 5)
         .accessibilityElement()
-        .accessibilityLabel("재생 위치")
-        .accessibilityValue("\(Int(menuFraction * 100)) 퍼센트")
+        .accessibilityLabel(L("재생 위치", "Playback position", "再生位置", "Position de lecture", "Wiedergabeposition"))
+        .accessibilityValue(L("\(Int(menuFraction * 100)) 퍼센트", "\(Int(menuFraction * 100)) percent", "\(Int(menuFraction * 100)) パーセント", "\(Int(menuFraction * 100)) pour cent", "\(Int(menuFraction * 100)) Prozent"))
     }
 
     func menuSeekGesture(width: CGFloat) -> some Gesture {
@@ -182,7 +182,7 @@ extension NowPlayingView {
         }
         .frame(height: 5)
         .accessibilityElement()
-        .accessibilityLabel("재생 위치")
+        .accessibilityLabel(L("재생 위치", "Playback position", "再生位置", "Position de lecture", "Wiedergabeposition"))
         .accessibilityValue(times.map { "\(Self.clock($0.elapsed)) / \(Self.clock($0.total))" } ?? "")
         .accessibilityAdjustableAction { direction in
             guard seekable, let t = times else { return }
@@ -210,7 +210,8 @@ extension NowPlayingView {
 
     func transportControls(spacing: CGFloat, playSize: CGFloat, sideSize: CGFloat) -> some View {
         HStack(spacing: spacing) {
-            transportButton("backward.fill", size: sideSize) {
+            transportButton("backward.fill", size: sideSize,
+                            label: L("이전 곡", "Previous Track", "前の曲", "Piste précédente", "Vorheriger Titel")) {
                 if live != nil { monitor.command(.previous) }
             }
             .matchedGeometryEffect(id: "np-prev", in: morphNS)
@@ -225,18 +226,21 @@ extension NowPlayingView {
                     .frame(width: playSize, height: playSize)
             }
             .buttonStyle(PressCircleButtonStyle(diameter: playSize, scheme: scheme))
+            .accessibilityLabel(isPlaying ? L("일시정지", "Pause", "一時停止", "Pause", "Pause")
+                                          : L("재생", "Play", "再生", "Lecture", "Wiedergabe"))
             .matchedGeometryEffect(id: "np-play", in: morphNS)
-            transportButton("forward.fill", size: sideSize) {
+            transportButton("forward.fill", size: sideSize,
+                            label: L("다음 곡", "Next Track", "次の曲", "Piste suivante", "Nächster Titel")) {
                 if live != nil { monitor.command(.next) }
             }
             .matchedGeometryEffect(id: "np-next", in: morphNS)
         }
         .disabled(!controlsEnabled)
         .opacity(controlsEnabled ? 1 : 0.4)
-        .accessibilityHidden(true)
     }
 
-    func transportButton(_ symbol: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+    func transportButton(_ symbol: String, size: CGFloat, label: String,
+                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .medium))
@@ -246,6 +250,7 @@ extension NowPlayingView {
                 .foregroundStyle(fullInk)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     static func clock(_ seconds: Double) -> String {

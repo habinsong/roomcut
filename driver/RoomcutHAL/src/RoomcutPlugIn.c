@@ -25,9 +25,11 @@ Roomcut_State gRoomcut = {
     .ioRunnerCount     = 0,
     .ioIsRunning       = false,
     .hostTicksPerFrame = 0.0,
-    .anchorHostTime    = 0,
-    .anchorSampleTime  = 0.0,
-    .ztsSeed           = 1
+    .zeroStamp         = { 0.0, 0.0 },
+    .rateScale         = 1.0,
+    .ztsSeed           = 1,
+    .latencyUs         = 0,
+    .pendingLatencyUs  = 0
 };
 
 AudioServerPlugInHostRef gRoomcut_Host = NULL;
@@ -198,6 +200,31 @@ static void Roomcut_OnRatesChanged(const uint32_t* rates, uint32_t count)
     }
 }
 
+/* Worker-thread callback: the engine's clock correction, applied from the next
+ * zero time stamp, and the delay it measured downstream of this device. */
+static void Roomcut_OnEngineTiming(int32_t clockAdjustPpb, uint32_t latencyUs)
+{
+    if (latencyUs > kRoomcut_MaxLatencyUs) latencyUs = kRoomcut_MaxLatencyUs;
+    bool request = false;
+    pthread_mutex_lock(&gRoomcut.stateMutex);
+    gRoomcut.rateScale = RoomcutClock_Scale(clockAdjustPpb);
+    if (latencyUs != 0u && latencyUs != gRoomcut.pendingLatencyUs) {
+        /* Measured against the change already on its way, if there is one. */
+        const uint32_t now = gRoomcut.pendingLatencyUs ? gRoomcut.pendingLatencyUs : gRoomcut.latencyUs;
+        const uint32_t moved = latencyUs > now ? latencyUs - now : now - latencyUs;
+        if (now == 0u || moved > kRoomcut_LatencyStepUs) {
+            gRoomcut.pendingLatencyUs = latencyUs;
+            request = true;
+        }
+    }
+    pthread_mutex_unlock(&gRoomcut.stateMutex);
+
+    if (request && gRoomcut_Host != NULL) {
+        gRoomcut_Host->RequestDeviceConfigurationChange(
+            gRoomcut_Host, kObjectID_Device, kRoomcut_ChangeLatency | (UInt64)latencyUs, NULL);
+    }
+}
+
 static OSStatus Roomcut_Initialize(AudioServerPlugInDriverRef inDriver, AudioServerPlugInHostRef inHost)
 {
     if (inDriver != gRoomcut_DriverRef) {
@@ -216,6 +243,7 @@ static OSStatus Roomcut_Initialize(AudioServerPlugInDriverRef inDriver, AudioSer
     pthread_mutex_unlock(&gRoomcut.stateMutex);
 
     Roomcut_TransportSetRatesChangedCallback(Roomcut_OnRatesChanged);
+    Roomcut_TransportSetTimingCallback(Roomcut_OnEngineTiming);
     Roomcut_TransportStart(sampleRate);
     return kAudioHardwareNoError;
 }
@@ -267,6 +295,14 @@ static OSStatus Roomcut_PerformDeviceConfigurationChange(AudioServerPlugInDriver
         return kAudioHardwareBadObjectError;
     }
 
+    if ((inChangeAction & kRoomcut_ChangeLatency) != 0) {
+        pthread_mutex_lock(&gRoomcut.stateMutex);
+        gRoomcut.latencyUs = (uint32_t)inChangeAction;
+        gRoomcut.pendingLatencyUs = 0;
+        pthread_mutex_unlock(&gRoomcut.stateMutex);
+        return kAudioHardwareNoError;
+    }
+
     /* inChangeAction carries a requested sample rate (see SetPropertyData for
      * kAudioDevicePropertyNominalSampleRate). Apply it under the lock. */
     Float64 newRate = (Float64)inChangeAction;
@@ -278,6 +314,7 @@ static OSStatus Roomcut_PerformDeviceConfigurationChange(AudioServerPlugInDriver
         pthread_mutex_lock(&gRoomcut.stateMutex);
         gRoomcut.sampleRate = newRate;
         gRoomcut.hostTicksPerFrame = hostTicksPerSecond / newRate;
+        gRoomcut.rateScale = 1.0; /* the engine measures the new rate afresh */
         pthread_mutex_unlock(&gRoomcut.stateMutex);
         Roomcut_TransportSetSampleRate((UInt32)newRate);
         return kAudioHardwareNoError;
@@ -287,12 +324,17 @@ static OSStatus Roomcut_PerformDeviceConfigurationChange(AudioServerPlugInDriver
 
 static OSStatus Roomcut_AbortDeviceConfigurationChange(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt64 inChangeAction, void* inChangeInfo)
 {
-    (void)inChangeAction; (void)inChangeInfo;
+    (void)inChangeInfo;
     if (inDriver != gRoomcut_DriverRef) {
         return kAudioHardwareBadObjectError;
     }
     if (inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
+    }
+    if ((inChangeAction & kRoomcut_ChangeLatency) != 0) {
+        pthread_mutex_lock(&gRoomcut.stateMutex);
+        gRoomcut.pendingLatencyUs = 0; /* ask again on the next report */
+        pthread_mutex_unlock(&gRoomcut.stateMutex);
     }
     return kAudioHardwareNoError;
 }

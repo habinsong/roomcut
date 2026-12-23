@@ -27,6 +27,16 @@ static std::atomic<int> g_failures{0};
 
 using namespace roomcut;
 
+// What the driver's transport passed on from the last reply.
+static uint32_t g_rateCount = 0;
+static int32_t g_ppb = 0;
+static uint32_t g_latencyUs = 0;
+static int g_timingCalls = 0;
+static void onRates(const uint32_t*, uint32_t count) { g_rateCount = count; }
+static void onTiming(int32_t ppb, uint32_t latencyUs) { g_ppb = ppb; g_latencyUs = latencyUs; ++g_timingCalls; }
+
+static void resetSeen() { g_rateCount = 0; g_ppb = 0; g_latencyUs = 0; g_timingCalls = 0; }
+
 struct RespCtx {
     mach_port_t healthPort;
     uint32_t    state;
@@ -42,7 +52,8 @@ static void* responderThread(void* arg) {
     kern_return_t kr = heartbeatReceive(c->healthPort, 2000, &req);
     CHECK(kr == KERN_SUCCESS, "responder receives probe");
     if (kr == KERN_SUCCESS) {
-        kr = heartbeatRespond(req, c->state);
+        const uint32_t rates[] = {44100, 48000};
+        kr = heartbeatRespond(req, c->state, rates, 2, -11450, 25000);
         CHECK(kr == KERN_SUCCESS, "responder sends reply");
     }
     return nullptr;
@@ -85,11 +96,31 @@ static void test_dead_peer() {
     mach_port_mod_refs(self, health, MACH_PORT_RIGHT_RECEIVE, -1);
 }
 
-enum class ReplyCase { current, legacy, truncated, wrongID, wrongType, wrongSequence,
+// The engine's reply as the driver reads it: rates and timing both arrive.
+static void test_timing_reaches_the_driver() {
+    mach_port_t self = mach_task_self();
+    mach_port_t health = MACH_PORT_NULL;
+    CHECK(mach_port_allocate(self, MACH_PORT_RIGHT_RECEIVE, &health) == KERN_SUCCESS, "alloc timing port");
+    CHECK(mach_port_insert_right(self, health, health, MACH_MSG_TYPE_MAKE_SEND) == KERN_SUCCESS, "insert send right (timing)");
+    RespCtx c;
+    std::memset(&c, 0, sizeof(c));
+    c.healthPort = health;
+    c.state = ROOMCUT_STATE_RUNNING;
+    pthread_t t;
+    pthread_create(&t, nullptr, responderThread, &c);
+    resetSeen();
+    CHECK(Roomcut_TransportProbePort(health, 43, 2000) == KERN_SUCCESS, "driver probe succeeds");
+    pthread_join(t, nullptr);
+    CHECK(g_rateCount == 2 && g_timingCalls == 1 && g_ppb == -11450 && g_latencyUs == 25000,
+          "rates, clock correction and latency arrive");
+    mach_port_mod_refs(self, health, MACH_PORT_RIGHT_RECEIVE, -1);
+}
+
+enum class ReplyCase { current, ratesOnly, legacy, truncated, wrongID, wrongType, wrongSequence,
                        invalidState, unexpectedRight, complex };
 
 static void test_reply_boundaries(bool driver) {
-    for (const auto kind : {ReplyCase::current, ReplyCase::legacy, ReplyCase::truncated,
+    for (const auto kind : {ReplyCase::current, ReplyCase::ratesOnly, ReplyCase::legacy, ReplyCase::truncated,
                            ReplyCase::wrongID, ReplyCase::wrongType, ReplyCase::wrongSequence,
                            ReplyCase::invalidState, ReplyCase::unexpectedRight, ReplyCase::complex}) {
         mach_port_t service = MACH_PORT_NULL, extra = MACH_PORT_NULL;
@@ -109,7 +140,13 @@ static void test_reply_boundaries(bool driver) {
             reply.msgType = ROOMCUT_MSG_HEALTH_CHECK;
             reply.sequence = received.request.sequence;
             reply.state = ROOMCUT_STATE_RUNNING;
+            reply.availableRateCount = 1;
+            reply.availableRates[0] = 48000;
+            reply.clockAdjustPpb = 1234;
+            reply.latencyUs = 5678;
             mach_msg_size_t size = sizeof(reply);
+            // The previous engine: rates, no timing.
+            if (kind == ReplyCase::ratesOnly) size = offsetof(RoomcutHealthReply, clockAdjustPpb);
             if (kind == ReplyCase::legacy) size = offsetof(RoomcutHealthReply, availableRateCount);
             if (kind == ReplyCase::truncated) size = offsetof(RoomcutHealthReply, state);
             if (kind == ReplyCase::wrongID) reply.header.msgh_id = ROOMCUT_MSG_HELLO;
@@ -144,10 +181,17 @@ static void test_reply_boundaries(bool driver) {
             }
         });
         uint32_t state = 0xABCDEF;
+        resetSeen();
         const auto result = driver ? Roomcut_TransportProbePort(service, 42, 2000)
                                    : heartbeatProbe(service, 42, 2000, &state);
         server.join();
-        const bool valid = kind == ReplyCase::current || kind == ReplyCase::legacy;
+        const bool valid = kind == ReplyCase::current || kind == ReplyCase::ratesOnly || kind == ReplyCase::legacy;
+        if (driver) {
+            const bool rates = kind == ReplyCase::current || kind == ReplyCase::ratesOnly;
+            CHECK(g_rateCount == (rates ? 1u : 0u), "rates only from replies that carry them");
+            CHECK(g_timingCalls == (kind == ReplyCase::current ? 1 : 0), "timing only from a complete reply");
+            if (kind == ReplyCase::current) CHECK(g_ppb == 1234 && g_latencyUs == 5678, "timing values");
+        }
         CHECK(result == (valid ? KERN_SUCCESS : KERN_FAILURE), "only complete matching simple heartbeat replies succeed");
         CHECK(state == (valid && !driver ? ROOMCUT_STATE_RUNNING : 0xABCDEF), "rejected replies preserve the caller's state");
         mach_port_urefs_t refs = 0;
@@ -199,6 +243,9 @@ static void test_request_boundaries() {
 }
 
 int main() {
+    Roomcut_TransportSetRatesChangedCallback(onRates);
+    Roomcut_TransportSetTimingCallback(onTiming);
+    test_timing_reaches_the_driver();
     test_live_peer();
     test_dead_peer();
     test_reply_boundaries(false);
