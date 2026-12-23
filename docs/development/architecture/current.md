@@ -26,7 +26,7 @@ SwiftUI / AppKit
 | 위치·주요 타입 | 현재 책임 | 검증 경계 |
 |---|---|---|
 | `RoomcutApp`, `MainWindow`, `WindowChrome`, `RoomcutAppCanvas` | 메뉴바와 창, 화면 구성, 창 조작 | Swift 빌드, 표시·지역화 검사; 실제 배치는 화면 검사 |
-| `AppDelegate`, `MenuContent` | 메뉴 막대 패널: 재생 정보·컨트롤, 상단 바와 같은 ON/OFF(`MasterPowerButton`)와 앱별 음량(`AppVolumePopover`를 아래 카드로), 카드 클릭은 메인 창, 커버 클릭은 재생 중인 앱 표시(도우미 프로세스는 소유 앱으로 해석, 새 인스턴스 없음) | 화면·클릭 검사; 앱 전환은 실기 확인 |
+| `AppDelegate`, `MenuContent` | 메뉴 막대 패널: 재생 정보·컨트롤, 상단 바와 같은 ON/OFF(`MasterPowerButton`)와 앱별 음량(`AppVolumePopover`를 아래 카드로), 카드 클릭은 메인 창, 커버 클릭은 재생 중인 앱 표시(도우미 프로세스는 소유 앱으로 해석, 새 인스턴스 없음). macOS 27은 자기 메뉴 막대 아이콘 클릭도 바깥 클릭 감시에 먼저 전달하므로, 그 클릭으로 닫힌 창은 버튼 동작에서 다시 열지 않음 | 화면·클릭 검사; 앱 전환은 실기 확인 |
 | `RoomcutTheme`, `RoomcutGlassStyle`, `RoomcutBackgroundLayer` | 기존 색·간격·유리 효과·배경 표현 | 디자인 보존 기준; 외부 제품의 UI를 이식하지 않음 |
 | `HomeTab`, `SpaceTab`, `RoomTuneTab`, `InspectTab`, `SettingsTab` | 기능별 사용자 조작과 표시 | 상태별 UI와 키보드 흐름 |
 | `SoundSnapshot`, `SoundEditor`, `SoundComparison` | 편집값, A/B, Undo/Redo, 비교 표시 상태 | `SoundEditorTests`, `SoundComparisonTests`, 통합 편집 검사 |

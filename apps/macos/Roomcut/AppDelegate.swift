@@ -325,8 +325,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusItem?.button?.image = img
     }
 
+    // The click that last closed the panel from outside: where, and when.
+    private var dismissClick: (at: NSPoint, time: TimeInterval)?
+
     @objc private func togglePanel() {
-        if let panel, panel.isVisible { closePanel() } else { openPanel() }
+        let click = dismissClick
+        dismissClick = nil
+        if let panel, panel.isVisible { closePanel(); return }
+        // macOS 27 hands a click on our own status item to the outside-click
+        // monitor before this action, so the panel is already closed: opening
+        // it again would undo the click. Judged here because the item's window
+        // is on the display that was clicked by now.
+        if let click, ProcessInfo.processInfo.systemUptime - click.time < 1,
+           let frame = statusItem?.button?.window?.frame, NSMouseInRect(click.at, frame, false) { return }
+        openPanel()
     }
 
     private func openPanel() {
@@ -359,7 +371,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         clickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] _ in
+        ) { [weak self] event in
+            self?.dismissClick = (NSEvent.mouseLocation, event.timestamp)
             self?.closePanel()
         }
     }
