@@ -35,6 +35,9 @@ APP="${REPO_ROOT}/build/Roomcut.app"
 rm -rf "${APP}"
 mkdir -p "${APP}/Contents/MacOS"
 cp "${BIN}" "${APP}/Contents/MacOS/Roomcut"
+# The debug symbol map names every source and object file by its full path on
+# the build machine; a release must not carry that.
+if [[ "${CONFIG}" == "release" ]]; then strip -S "${APP}/Contents/MacOS/Roomcut"; fi
 
 cat > "${APP}/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,6 +88,7 @@ NP_DIR="${REPO_ROOT}/apps/macos/NowPlayingHelper"
 RES="${APP}/Contents/Resources"
 mkdir -p "${RES}"
 clang -dynamiclib -fobjc-arc -O2 -mmacosx-version-min=26.0 \
+  -install_name @rpath/RoomcutNowPlaying.dylib \
   -framework Foundation -framework AppKit -framework CoreFoundation -framework ImageIO \
   "${NP_DIR}/RoomcutNowPlaying.m" \
   -o "${RES}/RoomcutNowPlaying.dylib"
