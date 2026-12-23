@@ -11,7 +11,7 @@ if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 
 project(Roomcut
-  VERSION 1.1.3
+  VERSION 1.1.4
   DESCRIPTION "System-wide audio controller for macOS"
   LANGUAGES C CXX)
 
