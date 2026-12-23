@@ -6,6 +6,8 @@ public struct NowPlayingMetadataPayload: Equatable, Sendable {
     public let artist: String
     public let album: String
     public let appName: String
+    public let bundleIdentifier: String   // of the process that publishes it
+    public let pid: Int32                 // 0: not reported
     public let playing: Bool
     public let duration: Double
     public let elapsedTime: Double
@@ -224,6 +226,8 @@ public enum NowPlayingPayloadDecoder {
             artist: artist,
             album: album,
             appName: object["appName"] as? String ?? "",
+            bundleIdentifier: object["bundleIdentifier"] as? String ?? "",
+            pid: number(object["pid"]).flatMap { Int32(exactly: $0) } ?? 0,
             playing: object["playing"] as? Bool ?? false,
             duration: duration,
             elapsedTime: number(object["elapsedTime"]) ?? 0,

@@ -83,7 +83,8 @@ final class MainPresentationTests: XCTestCase {
         let idle = NowPlayingDisplayState.fallback(signalActive: false)
         XCTAssertEqual(RoomcutMainPresentation.title(for: active), "System Audio")
         XCTAssertEqual(RoomcutMainPresentation.subtitle(for: active), "Signal active")
-        XCTAssertEqual(RoomcutMainPresentation.subtitle(for: idle), "No media metadata available")
+        XCTAssertEqual(RoomcutMainPresentation.title(for: idle), "")
+        XCTAssertEqual(RoomcutMainPresentation.subtitle(for: idle), "")
         // Production fallback never enables transport controls.
         XCTAssertFalse(RoomcutMainPresentation.controlsEnabled(for: active))
     }

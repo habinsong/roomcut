@@ -28,10 +28,9 @@
 
 OSStatus Roomcut_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID)
 {
+    (void)inClientID;
     if (inDriver == NULL) return kAudioHardwareBadObjectError;
     if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
-    Roomcut_ClientsSetRunning(inClientID, true);
-
     pthread_mutex_lock(&gRoomcut.stateMutex);
     if (gRoomcut.ioRunnerCount == 0) {
         /* First client: anchor the zero-timestamp clock to "now". */
@@ -48,10 +47,9 @@ OSStatus Roomcut_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDe
 
 OSStatus Roomcut_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID)
 {
+    (void)inClientID;
     if (inDriver == NULL) return kAudioHardwareBadObjectError;
     if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
-    Roomcut_ClientsSetRunning(inClientID, false);
-
     pthread_mutex_lock(&gRoomcut.stateMutex);
     if (gRoomcut.ioRunnerCount > 0) {
         gRoomcut.ioRunnerCount -= 1;

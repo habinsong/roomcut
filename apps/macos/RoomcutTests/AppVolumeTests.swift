@@ -67,9 +67,9 @@ final class AppVolumeTests: XCTestCase {
         first.setAppMuted(true, for: browser)
         XCTAssertEqual(first.appVolumeEntries[1].volume, 0.5)
         XCTAssertTrue(first.appVolumeEntries[0].muted)
-        try await waitFor { fake.appVolumeWrites.last?.count == 2 }
-        XCTAssertEqual(fake.appVolumeWrites.last,
-                       ["com.example.browser.helper": 0, "com.example.music": 0.5])
+        try await waitFor { fake.appVolumeWrites.last?.count == 3 }
+        let kept = ["com.example.browser": 0, "com.example.browser.helper": 0, "com.example.music": 0.5]
+        XCTAssertEqual(fake.appVolumeWrites.last, kept)
 
         // A later run remembers, and tells a fresh audio server.
         let again = FakeEngineClient()
@@ -77,8 +77,7 @@ final class AppVolumeTests: XCTestCase {
         let (second, _) = model(again, suite: suite)
         second.deviceListDidChange()
         try await waitFor { !again.appVolumeWrites.isEmpty }
-        XCTAssertEqual(again.appVolumeWrites.last,
-                       ["com.example.browser.helper": 0, "com.example.music": 0.5])
+        XCTAssertEqual(again.appVolumeWrites.last, kept)
         await second.refreshAppVolumes()
         XCTAssertTrue(second.appVolumeEntries[0].muted)
 
@@ -86,6 +85,63 @@ final class AppVolumeTests: XCTestCase {
         second.setAppVolume(1, for: second.appVolumeEntries[1])
         try await waitFor { again.appVolumeWrites.last == [:] }
         XCTAssertEqual(again.appVolumeWrites.last, [:], "back to full: nothing left to hold")
+    }
+
+    // Safari and another app play through processes with WebKit's bundle ID.
+    private func webKit(_ client: AudioAppClient) -> AppIdentity {
+        let safari = client.pid % 2 == 0
+        return AppIdentity(key: safari ? "com.apple.Safari" : "com.example.reader",
+                           name: safari ? "Safari" : "Reader", pid: client.pid, staysListed: true)
+    }
+
+    private func webProcess(_ pid: pid_t, perProcess: Bool = true) -> AudioAppClient {
+        AudioAppClient(pid: pid, bundleID: "com.apple.WebKit.GPU", playing: false, played: true,
+                       perProcess: perProcess)
+    }
+
+    func testAppsSharingABundleIDAreSetOneProcessAtATime() async throws {
+        let fake = FakeEngineClient()
+        fake.audioAppClients = [webProcess(30), webProcess(31)]
+        let (model, _) = model(fake)
+        model.appIdentity = webKit
+        await model.refreshAppVolumes()
+        XCTAssertEqual(model.appVolumeEntries.map(\.name), ["Reader", "Safari"], "opened and has played: stays listed")
+
+        model.setAppVolume(0.5, for: model.appVolumeEntries[1])
+        try await waitFor { !fake.appVolumeWrites.isEmpty }
+        XCTAssertEqual(fake.appVolumeWrites.last, ["com.apple.Safari": 0.5, "pid:30": 0.5])
+
+        // Safari is relaunched: the status poll finds its new process by itself.
+        fake.audioAppClients = [webProcess(31), webProcess(32)]
+        let moved = ["com.apple.Safari": 0.5, "pid:32": 0.5]
+        await model.refreshNow()
+        try await waitFor { fake.appVolumeWrites.last == moved }
+        XCTAssertEqual(fake.appVolumeWrites.last, moved)
+    }
+
+    func testAConnectedAppThatNeverPlayedIsNotListed() {
+        let silent = AudioAppClient(pid: 30, bundleID: "com.apple.WebKit.GPU", playing: false, perProcess: true)
+        XCTAssertTrue(AppVolumeEntry.list(clients: [silent], volumes: [:], muted: [], excluding: [],
+                                          identify: webKit).isEmpty)
+    }
+
+    func testAnOlderDriverKeepsAppsSharingABundleIDOnOneRow() {
+        let list = AppVolumeEntry.list(clients: [webProcess(30, perProcess: false), webProcess(31, perProcess: false)],
+                                       volumes: [:], muted: [], excluding: [], identify: webKit)
+        XCTAssertEqual(list.map(\.name), ["Reader · Safari"])
+        XCTAssertEqual(list[0].savedKeys, ["com.apple.WebKit.GPU"])
+        XCTAssertTrue(list[0].processes.isEmpty)
+    }
+
+    func testAHelperNamedUnderItsAppNeedsNoProcessEntry() async throws {
+        let fake = FakeEngineClient()
+        fake.audioAppClients = [AudioAppClient(pid: 40, bundleID: "com.example.browser.helper", playing: true,
+                                               perProcess: true)]
+        let (model, _) = model(fake)
+        await model.refreshAppVolumes()
+        model.setAppVolume(0.25, for: model.appVolumeEntries[0])
+        try await waitFor { !fake.appVolumeWrites.isEmpty }
+        XCTAssertEqual(fake.appVolumeWrites.last, ["com.example.browser": 0.25, "com.example.browser.helper": 0.25])
     }
 
     func testAnOlderDriverIsReportedAsSuch() async {
@@ -100,10 +156,32 @@ final class AppVolumeTests: XCTestCase {
         XCTAssertEqual(model.appVolumeSupport, .unknown)
     }
 
+    func testAProgramWithoutABundleIDIsSetByItsProcess() async throws {
+        let fake = FakeEngineClient()
+        fake.audioAppClients = [AudioAppClient(pid: 50, bundleID: "", playing: true, perProcess: true)]
+        let (model, _) = model(fake)
+        model.appIdentity = { AppIdentity(key: "exec:/opt/player", name: "player", pid: $0.pid) }
+        await model.refreshAppVolumes()
+        XCTAssertEqual(model.appVolumeEntries.map(\.name), ["player"])
+        model.setAppVolume(0.5, for: model.appVolumeEntries[0])
+        try await waitFor { !fake.appVolumeWrites.isEmpty }
+        XCTAssertEqual(fake.appVolumeWrites.last, ["exec:/opt/player": 0.5, "pid:50": 0.5])
+    }
+
+    func testTheSoundServerIsListedAsSystemSoundsAndStays() {
+        let identity = AppIdentity.of(client(60, "systemsoundserverd"))
+        XCTAssertEqual(identity.key, "systemsoundserverd")
+        XCTAssertNotEqual(identity.name, "systemsoundserverd")
+        XCTAssertTrue(identity.staysListed)
+    }
+
     // The real resolver, on this test process: it must answer with something.
     func testAProcessResolvesToAName() {
         let identity = AppIdentity.of(client(ProcessInfo.processInfo.processIdentifier, "com.example.tool"))
         XCTAssertFalse(identity.name.isEmpty)
         XCTAssertFalse(identity.key.isEmpty)
+        let bare = AppIdentity.of(client(ProcessInfo.processInfo.processIdentifier, ""))
+        XCTAssertFalse(bare.name.isEmpty)
+        XCTAssertFalse(bare.key.isEmpty)
     }
 }

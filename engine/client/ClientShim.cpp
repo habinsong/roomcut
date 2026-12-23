@@ -285,6 +285,8 @@ int roomcutClientAudioApps(RoomcutClientAudioApp* out, int cap) {
         if (written >= cap) break;
         out[written].pid = app.pid;
         out[written].playing = app.playing ? 1 : 0;
+        out[written].played = app.played ? 1 : 0;
+        out[written].perProcess = app.perProcess ? 1 : 0;
         std::snprintf(out[written].bundleID, sizeof(out[written].bundleID), "%s", app.bundleID.c_str());
         ++written;
     }

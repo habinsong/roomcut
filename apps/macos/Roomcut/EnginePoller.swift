@@ -4,12 +4,13 @@ import Foundation
 final class EnginePoller {
     struct Cycle { fileprivate let id: UInt64 }
     enum Read: Hashable {
-        case devices, controls, analysis, comparison
+        case devices, controls, analysis, comparison, apps
         var interval: TimeInterval {
             switch self {
             case .devices: return 5
             case .controls, .analysis: return 0.5
             case .comparison: return 0.25
+            case .apps: return 1
             }
         }
     }

@@ -327,6 +327,10 @@ public final class RoomcutViewModel: ObservableObject {
         let shouldRefreshDeviceList = poller.isDue(.devices, at: refreshDate, force: plan.forceDeviceRefresh)
         let shouldRefreshControlState = poller.isDue(.controls, at: refreshDate, force: plan.forceDeviceRefresh)
         if plan.wasOffline { restoreAppVolumes() }
+        if followsAppVolumes && poller.isDue(.apps, at: refreshDate) {
+            poller.didRead(.apps, in: cycle)
+            Task { [weak self] in await self?.refreshAppVolumes() }
+        }
 
         let underrunActiveNow = RefreshPlanner.underrunsActive(
             previous: lastUnderruns, current: nextStatus.underruns, peak: nextStatus.peak)

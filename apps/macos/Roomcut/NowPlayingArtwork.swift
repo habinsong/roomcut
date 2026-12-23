@@ -2,6 +2,8 @@ import Foundation
 import AppKit
 import Combine
 import ImageIO
+import CoreImage
+import VideoToolbox
 import RoomcutCore
 import RoomcutPresentationCore
 
@@ -136,6 +138,20 @@ extension NowPlayingMonitor {
             artworkTopColor = prepared.topColor
             artworkBottomColor = prepared.bottomColor
             lastArtworkSignature = prepared.signature
+            enlargeArtwork(image, signature: prepared.signature)
+        }
+    }
+
+    // The plain cover shows at once. A small one is replaced when the enlarged
+    // one is ready: the first cover of a size takes up to about a second.
+    private func enlargeArtwork(_ image: NSImage, signature: Int) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let plain = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let large = Self.superResolved(plain) else { return }
+            Task { @MainActor in
+                guard let self, self.lastArtworkSignature == signature else { return }
+                self.artwork = NSImage(cgImage: large, size: NSSize(width: large.width, height: large.height))
+            }
         }
     }
 
@@ -172,11 +188,11 @@ extension NowPlayingMonitor {
         )
     }
 
-    // Decode the cover at a capped size instead of full resolution. It's only shown
-    // at ≤150pt, and the colour/wash extraction downscale further anyway — so a full
-    // ~1000px+ JPEG decode (×3: decode + dominant + palette) was wasted CPU on every
-    // track change. CGImageSource thumbnails decode straight to the small size.
-    nonisolated static func downsampledImage(from data: Data, maxPixel: Int = 320) -> NSImage? {
+    // Decode the cover at a capped size instead of full resolution. The main
+    // window draws it up to 563 pt wide (1126 px on Retina), so the cap stays
+    // near that: a smaller one blurred large covers. CGImageSource thumbnails
+    // decode straight to that size.
+    nonisolated static func downsampledImage(from data: Data, maxPixel: Int = 1024) -> NSImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else {
             return NSImage(data: data)
         }
@@ -190,6 +206,63 @@ extension NowPlayingMonitor {
         }
         let final = ArtworkCanvas.trimmedLetterboxBars(cg) ?? cg
         return NSImage(cgImage: final, size: NSSize(width: final.width, height: final.height))
+    }
+
+    nonisolated static let artworkContext = CIContext()
+
+    // A small cover (Chrome hands over 150 x 83) is stretched several times on
+    // screen. macOS's low-latency super resolution keeps its edges cleaner than
+    // plain scaling; it cannot bring back detail that is not there. Nil: show
+    // the cover as it is. Blocks, so never on the main thread.
+    nonisolated static func superResolved(_ image: CGImage) -> CGImage? {
+        let width = image.width, height = image.height, longest = max(width, height)
+        let opaque: [CGImageAlphaInfo] = [.none, .noneSkipFirst, .noneSkipLast]
+        guard longest < 480, opaque.contains(image.alphaInfo),   // it has no alpha channel
+              VTLowLatencySuperResolutionScalerConfiguration.isSupported else { return nil }
+        // It takes nothing under 96 px a side, and 4:2:0 wants even ones.
+        let paddedWidth = (max(width, 96) + 1) & ~1, paddedHeight = (max(height, 96) + 1) & ~1
+        let factors = VTLowLatencySuperResolutionScalerConfiguration.supportedScaleFactors(
+            frameWidth: paddedWidth, frameHeight: paddedHeight)
+        guard let factor = factors.filter({ $0 == $0.rounded() && Float(longest) * $0 <= 1280 }).max()
+        else { return nil }
+        let configuration = VTLowLatencySuperResolutionScalerConfiguration(
+            frameWidth: paddedWidth, frameHeight: paddedHeight, scaleFactor: factor)
+        let scale = Int(factor)
+
+        func buffer(_ attributes: [String: Any], _ width: Int, _ height: Int) -> CVPixelBuffer? {
+            guard let format = attributes[kCVPixelBufferPixelFormatTypeKey as String] as? OSType else { return nil }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, width, height, format, attributes as CFDictionary, &buffer)
+            return buffer
+        }
+        guard let input = buffer(configuration.sourcePixelBufferAttributes, paddedWidth, paddedHeight),
+              let output = buffer(configuration.destinationPixelBufferAttributes,
+                                  paddedWidth * scale, paddedHeight * scale),
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let source = VTFrameProcessorFrame(buffer: input, presentationTimeStamp: .zero),
+              let destination = VTFrameProcessorFrame(buffer: output, presentationTimeStamp: .zero)
+        else { return nil }
+        // The padding repeats the edge pixels, above and to the right.
+        let padded = CGRect(x: 0, y: 0, width: paddedWidth, height: paddedHeight)
+        artworkContext.render(CIImage(cgImage: image).clampedToExtent().cropped(to: padded),
+                              to: input, bounds: padded, colorSpace: colorSpace)
+
+        let processor = VTFrameProcessor()
+        do { try processor.startSession(configuration: configuration) } catch { return nil }
+        defer { processor.endSession() }
+        let done = DispatchSemaphore(value: 0)
+        var failure: Error?
+        processor.process(parameters: VTLowLatencySuperResolutionScalerParameters(
+            sourceFrame: source, destinationFrame: destination)) { _, error in
+                failure = error
+                done.signal()
+            }
+        guard done.wait(timeout: .now() + 2) == .success, failure == nil else { return nil }
+        // Core Image counts from the bottom, where the cover went.
+        return artworkContext.createCGImage(
+            CIImage(cvPixelBuffer: output),
+            from: CGRect(x: 0, y: 0, width: width * scale, height: height * scale),
+            format: .RGBA8, colorSpace: colorSpace)
     }
 
     // Average colour of the artwork's top and bottom edge strips (8% tall), so the

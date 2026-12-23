@@ -21,18 +21,9 @@ struct TopBar: View {
         if brightBackdrop { return .black }
         return RoomcutTokens.textPrimary(scheme)
     }
-    // Master switch: ON when Roomcut is the system default output (audio routed
-    // through the engine), OFF when it's fully out of the path.
-    private var isOn: Bool { model.roomcutIsDefault }
     private var deviceName: String {
         model.outputDevices.first { $0.uid == model.selectedDeviceUID }?.name ?? L("출력 장치", "Output Device", "出力デバイス", "Périphérique de sortie", "Ausgabegerät")
     }
-    private var dotColor: Color {
-        if !model.status.reachable { return RoomcutTokens.red }
-        if !isOn { return RoomcutTokens.amber }
-        return RoomcutTokens.green
-    }
-
     var body: some View {
         HStack(spacing: 10) {
             // Device selector — no focus ring, background only while pressed.
@@ -70,15 +61,9 @@ struct TopBar: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 32)
 
-            // Each app's own volume: an app tile with a speaker in it.
             Button { showsAppVolumes = true } label: {
-                ZStack {
-                    Image(systemName: "app").font(.system(size: 18, weight: .medium))
-                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 7, weight: .bold))
-                }
-                .foregroundStyle(ink)
-                .frame(width: 22, height: 18)
-                .padding(.horizontal, 7).padding(.vertical, 4)
+                AppVolumeMark(ink: ink)
+                    .padding(.horizontal, 7).padding(.vertical, 4)
             }
             .buttonStyle(PressGlassButtonStyle())
             .focusable(false)
@@ -88,28 +73,60 @@ struct TopBar: View {
                                   "Lautstärke pro App"))
             .offset(y: -chromeControlLift)
 
-            // ON / OFF — master switch (routes the system default in/out of
-            // Roomcut). Background only while pressed.
-            Button {
-                model.setMasterEnabled(!isOn)
-            } label: {
-                HStack(spacing: 7) {
-                    Circle().fill(dotColor).frame(width: 7, height: 7)
-                    Text(isOn ? "ON" : "OFF")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ink)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-            }
-            .buttonStyle(PressGlassButtonStyle())
-            .fixedSize()
-            .focusable(false)
-            .disabled(!model.status.reachable)
-            .accessibilityLabel(L("Roomcut 전원", "Roomcut power", "Roomcut 電源", "Alimentation Roomcut", "Roomcut ein/aus"))
-            .accessibilityValue(isOn ? L("켜짐", "On", "オン", "Activé", "Ein") : L("꺼짐", "Off", "オフ", "Désactivé", "Aus"))
-            .offset(y: -chromeControlLift)
+            MasterPowerButton(model: model, ink: ink)
+                .offset(y: -chromeControlLift)
         }
         .frame(height: 32)
+    }
+}
+
+// Each app's own volume: an app tile with a speaker in it.
+struct AppVolumeMark: View {
+    let ink: Color
+
+    var body: some View {
+        ZStack {
+            Image(systemName: "app").font(.system(size: 18, weight: .medium))
+            Image(systemName: "speaker.wave.2.fill").font(.system(size: 7, weight: .bold))
+        }
+        .foregroundStyle(ink)
+        .frame(width: 22, height: 18)
+    }
+}
+
+// ON / OFF — master switch (routes the system default in/out of Roomcut).
+// Background only while pressed. The top bar and the menu bar panel share it.
+struct MasterPowerButton: View {
+    @ObservedObject var model: RoomcutViewModel
+    let ink: Color
+
+    // ON when Roomcut is the system default output (audio routed through the
+    // engine), OFF when it's fully out of the path.
+    private var isOn: Bool { model.roomcutIsDefault }
+    private var dotColor: Color {
+        if !model.status.reachable { return RoomcutTokens.red }
+        if !isOn { return RoomcutTokens.amber }
+        return RoomcutTokens.green
+    }
+
+    var body: some View {
+        Button {
+            model.setMasterEnabled(!isOn)
+        } label: {
+            HStack(spacing: 7) {
+                Circle().fill(dotColor).frame(width: 7, height: 7)
+                Text(isOn ? "ON" : "OFF")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ink)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+        }
+        .buttonStyle(PressGlassButtonStyle())
+        .fixedSize()
+        .focusable(false)
+        .disabled(!model.status.reachable)
+        .accessibilityLabel(L("Roomcut 전원", "Roomcut power", "Roomcut 電源", "Alimentation Roomcut", "Roomcut ein/aus"))
+        .accessibilityValue(isOn ? L("켜짐", "On", "オン", "Activé", "Ein") : L("꺼짐", "Off", "オフ", "Désactivé", "Aus"))
     }
 }
 

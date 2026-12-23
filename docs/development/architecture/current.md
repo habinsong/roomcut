@@ -26,6 +26,7 @@ SwiftUI / AppKit
 | 위치·주요 타입 | 현재 책임 | 검증 경계 |
 |---|---|---|
 | `RoomcutApp`, `MainWindow`, `WindowChrome`, `RoomcutAppCanvas` | 메뉴바와 창, 화면 구성, 창 조작 | Swift 빌드, 표시·지역화 검사; 실제 배치는 화면 검사 |
+| `AppDelegate`, `MenuContent` | 메뉴 막대 패널: 재생 정보·컨트롤, 상단 바와 같은 ON/OFF(`MasterPowerButton`)와 앱별 음량(`AppVolumePopover`를 아래 카드로), 카드 클릭은 메인 창, 커버 클릭은 재생 중인 앱 표시(도우미 프로세스는 소유 앱으로 해석, 새 인스턴스 없음) | 화면·클릭 검사; 앱 전환은 실기 확인 |
 | `RoomcutTheme`, `RoomcutGlassStyle`, `RoomcutBackgroundLayer` | 기존 색·간격·유리 효과·배경 표현 | 디자인 보존 기준; 외부 제품의 UI를 이식하지 않음 |
 | `HomeTab`, `SpaceTab`, `RoomTuneTab`, `InspectTab`, `SettingsTab` | 기능별 사용자 조작과 표시 | 상태별 UI와 키보드 흐름 |
 | `SoundSnapshot`, `SoundEditor`, `SoundComparison` | 편집값, A/B, Undo/Redo, 비교 표시 상태 | `SoundEditorTests`, `SoundComparisonTests`, 통합 편집 검사 |
@@ -41,7 +42,7 @@ SwiftUI / AppKit
 | `RoomTuneWorkflow` | 권한·우회·3회 측정·취소·복구와 결과 게시. 앱이 한 인스턴스를 소유 | `RoomTuneWorkflowTests`; 지연된 우회/복구·취소·재시작·오류·완료 검사 |
 | `RoomTuneRound`, `RoomTuneWorkQueue` | 한 회차의 준비/재생 완료/정지/분석/파일 정리와 동기 작업의 직렬 실행 | `RoomTuneRoundTests`; 준비/재생/후행 캡처 취소·늦은 콜백·실패/임시 파일 제거, 실제 Dispatch 큐 |
 | `RoomTuneMeasurement`, `RoomTuneAudioSession`, `RoomTuneRecorder`, `RoomTuneSweep`, `RoomTuneInputScanner` | 앱 조립·권한/미디어 어댑터·PCM 파일 기록·스윕·입력 검색 | 평가용 UI의 지연/취소·정상 완료·종료 확인. 실제 권한 UI·마이크/장치 변경은 별도 |
-| `NowPlayingMonitor`, `NowPlayingPayload`, `NowPlayingView`, `LRCLIBClient`, `NowPlayingHelper` | 재생 정보·가사 조회·표시·보조 프로세스 | 파싱·페이로드·LRCLIB 단위 검사; 실서비스·프로세스 복구 별도 |
+| `NowPlayingMonitor`, `NowPlayingPayload`, `NowPlayingView`, `LRCLIBClient`, `NowPlayingHelper` | 재생 정보·가사 조회·표시·보조 프로세스. 커버는 긴 변 1024px까지 유지(헬퍼는 512KB 넘는 원본만 줄임). 긴 변 480px 미만의 커버는 먼저 원본을 보여주고 VideoToolbox 저지연 초해상도(2~4배) 결과로 바꿈(미지원·투명 그림은 원본) | 파싱·페이로드·LRCLIB 단위 검사; 실서비스·프로세스 복구 별도 |
 | `EngineClient`, `ClientShim.cpp`, `EngineConnection` | C ABI 변환·엔진 상태/증폭 조율·Mach 연결 권한 수명 | `engine_connection`, `control`, `control_validation`, `client_volume`, `client_devices`; 공개 C 헤더/심볼과 분리 전후 호출 결과 유지 |
 | `CoreAudioDevices` | 엔진과 독립적인 장치 열거·형식·볼륨·밸런스·기본 출력의 HAL 접근 | C/Mach·모의 HAL 정상/실패 검사. 객체 파일에서 Mach/클라이언트 참조가 없고 C shim의 직접 HAL 호출이 사라졌음을 확인 |
 | `EngineSoundState`, `ParameterCodec`, `ControlValidation` | DSP 명령 상태·메시지 변환·검증 | 비교 원자 적용·메시지 경계 검사 |
@@ -58,8 +59,8 @@ SwiftUI / AppKit
 | `Biquad`, `GraphicEQ`, `ParametricEQ`, `Spatial`, `Compressor`, `Limiter` | 개별 DSP 상태와 처리 | 각 DSP 검사와 실제 렌더 통합 검사 |
 | `KWeightedLevel`, `ComparisonLevelMatch` | 비교용 가중 레벨 추정·보정 | 규격 인증 미터와 구분한 신호 검사 |
 | `RoomcutIO.c`, `RoomcutTransport.c`, `RoomcutProperties.c`, `RoomcutPlugIn.c` | HAL IO·Mach 연결·장치 속성·플러그인 수명 | 링·핸드셰이크·생존 확인 호스트 검사 |
-| `RoomcutClients.c`, `roomcut_app_volume.h` | 장치 클라이언트 표와 앱별 게인. IO 스레드는 원자값만 읽고 블록 안에서 게인을 램프 | `driver_clients`, `driver_model`, `client_devices`. 실제 coreaudiod는 설치 후 |
-| `AppVolumes`, `RoomcutViewModel+AppVolumes`, `AppVolumeList` | 클라이언트를 소유 앱으로 묶기·선택 저장·재전송·목록 표시 | `AppVolumeTests` |
+| `RoomcutClients.c`, `roomcut_app_volume.h` | 장치 클라이언트 표와 번들 ID·`pid:`별 게인, 클라이언트별 출력 주기로 판정하는 재생 여부. IO 스레드는 원자값만 다루고 블록 안에서 게인을 램프 | `driver_clients`, `driver_model`, `client_devices`. 실제 coreaudiod는 설치 후 |
+| `AppVolumes`, `RoomcutViewModel+AppVolumes`, `AppVolumeList` | 클라이언트를 소유 앱(부모·책임 프로세스)으로 묶기·선택 저장·재전송·목록 표시. 줄인 앱이 있으면 상태 폴링이 1초마다 목록을 다시 읽음 | `AppVolumeTests` |
 | `AppCommand`, `GlobalHotkeys`, `RoomcutViewModel+Commands` | URL·단축키를 같은 명령으로 해석·실행 | `AppCommandTests`. 시스템 등록은 앱 실행에서 |
 | `CallActivity` | Core Audio 프로세스 객체로 통화 판정, 시작·종료 지연 | `CallActivityTests`, `dsp_chain`, `control_validation` |
 | `UpdateCheck` | 선택한 경우에만 GitHub 릴리스 조회 | `UpdateCheckTests` |

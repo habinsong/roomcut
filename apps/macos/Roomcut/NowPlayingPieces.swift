@@ -100,31 +100,40 @@ extension NowPlayingView {
         }
     }
 
+    // No cover to show: the mark alone in the card's ink (black in light mode,
+    // white in dark), with nothing behind it.
+    func artworkPlaceholder(iconSize: CGFloat) -> some View {
+        Image(systemName: "waveform")
+            .font(.system(size: iconSize, weight: .light))
+            .foregroundStyle(fullInk.opacity(0.85))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // Fixtures only: colours from the sample title, standing in for a cover.
+    private var sampleCoverColors: [Color]? {
+        guard case .fixture(let t, _, _, _) = display else { return nil }
+        let h = Double(abs(t.hashValue) % 360) / 360.0
+        return [
+            Color(hue: h, saturation: 0.62, brightness: scheme == .dark ? 0.72 : 0.86),
+            Color(hue: (h + 0.12).truncatingRemainder(dividingBy: 1),
+                  saturation: 0.55, brightness: scheme == .dark ? 0.42 : 0.7),
+        ]
+    }
+
     @ViewBuilder
     func artwork(size: CGFloat) -> some View {
         let radius: CGFloat = size > 80 ? 16 : 9
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let cover = live != nil ? monitor.artwork : nil
+        // The edge and shadow belong to a cover; around the bare mark they
+        // would draw an empty box.
+        let framed = cover != nil || sampleCoverColors != nil
 
         Group {
-            if let img = (live != nil ? monitor.artwork : nil) {
+            if let img = cover {
                 // Real album art from the live source.
                 ExtendedArtwork(image: img)
-            } else {
-                // Deterministic colours from the sample title (fixtures only); the
-                // production fallback uses a calm neutral wash — never fake art.
-                let colors: [Color] = {
-                    if case .fixture(let t, _, _, _) = display {
-                        let h = Double(abs(t.hashValue) % 360) / 360.0
-                        return [
-                            Color(hue: h, saturation: 0.62, brightness: scheme == .dark ? 0.72 : 0.86),
-                            Color(hue: (h + 0.12).truncatingRemainder(dividingBy: 1),
-                                  saturation: 0.55, brightness: scheme == .dark ? 0.42 : 0.7),
-                        ]
-                    }
-                    return scheme == .dark
-                        ? [Color(hex: 0x2A2D33), Color(hex: 0x17191D)]
-                        : [Color(hex: 0xECECE8), Color(hex: 0xDADAD4)]
-                }()
+            } else if let colors = sampleCoverColors {
                 LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
                     .overlay {
                         Image(systemName: "waveform")
@@ -132,12 +141,14 @@ extension NowPlayingView {
                             .foregroundStyle(.white.opacity(0.85))
                             .shadow(color: .black.opacity(0.2), radius: 3)
                     }
+            } else {
+                artworkPlaceholder(iconSize: size * 0.28)
             }
         }
         .frame(width: size, height: size)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(.white.opacity(scheme == .dark ? 0.14 : 0.5), lineWidth: 0.5))
-        .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.18),
+        .overlay(shape.strokeBorder(.white.opacity(framed ? (scheme == .dark ? 0.14 : 0.5) : 0), lineWidth: 0.5))
+        .shadow(color: .black.opacity(framed ? (scheme == .dark ? 0.45 : 0.18) : 0),
                 radius: size > 80 ? 14 : 6, y: size > 80 ? 8 : 3)
         .accessibilityHidden(true)
     }

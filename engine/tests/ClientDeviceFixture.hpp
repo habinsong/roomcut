@@ -48,19 +48,22 @@ bool failDefault = false, failPhysical = false;
 // Per-app volume: the Roomcut device's custom properties.
 bool appProperties = true;
 std::map<std::string, float> appGains;
-CFDictionaryRef appEntry(int pid, const char* bundle, bool playing) {
+CFDictionaryRef appEntry(int pid, const char* bundle, bool playing, bool perProcess = false) {
     CFNumberRef number = CFNumberCreate(nullptr, kCFNumberIntType, &pid);
     CFStringRef name = CFStringCreateWithCString(nullptr, bundle, kCFStringEncodingUTF8);
-    const void* keys[3] = {CFSTR(ROOMCUT_APP_KEY_PID), CFSTR(ROOMCUT_APP_KEY_BUNDLE), CFSTR(ROOMCUT_APP_KEY_PLAYING)};
-    const void* values[3] = {number, name, playing ? kCFBooleanTrue : kCFBooleanFalse};
-    CFDictionaryRef entry = CFDictionaryCreate(nullptr, keys, values, 3, &kCFTypeDictionaryKeyCallBacks,
+    // An older driver does not send the last key.
+    const void* keys[5] = {CFSTR(ROOMCUT_APP_KEY_PID), CFSTR(ROOMCUT_APP_KEY_BUNDLE), CFSTR(ROOMCUT_APP_KEY_PLAYING),
+                           CFSTR(ROOMCUT_APP_KEY_PLAYED), CFSTR(ROOMCUT_APP_KEY_PER_PROCESS)};
+    const void* values[5] = {number, name, playing ? kCFBooleanTrue : kCFBooleanFalse, kCFBooleanTrue,
+                             kCFBooleanTrue};
+    CFDictionaryRef entry = CFDictionaryCreate(nullptr, keys, values, perProcess ? 5 : 3, &kCFTypeDictionaryKeyCallBacks,
                                                &kCFTypeDictionaryValueCallBacks);
     CFRelease(number); CFRelease(name);
     return entry;
 }
 CFArrayRef appList() {
     CFMutableArrayRef list = CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
-    CFDictionaryRef music = appEntry(501, "com.example.music", true);
+    CFDictionaryRef music = appEntry(501, "com.example.music", true, true);
     CFDictionaryRef call = appEntry(502, "com.example.call", false);
     CFArrayAppendValue(list, music);
     CFArrayAppendValue(list, CFSTR("not an entry"));

@@ -336,7 +336,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         onOpenMain: { [weak self] in
                             self?.closePanel()
                             self?.showMainWindow()
-                        })
+                        },
+                        onHeightChange: { [weak self] in self?.resizePanel(height: $0) })
                 .preferredColorScheme(preferredColorScheme))
         host.sizingOptions = [.preferredContentSize]
         let size = host.fittingSize
@@ -375,6 +376,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if y < vis.minY + 8 || y > vis.maxY { y = vis.maxY - size.height - 8 }
         }
         panel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    // Grows and shrinks downward: the top edge stays under the menu bar.
+    private func resizePanel(height: CGFloat) {
+        guard let panel, height > 0, abs(panel.frame.height - height) > 0.5 else { return }
+        var frame = panel.frame
+        frame.origin.y = frame.maxY - height
+        frame.size.height = height
+        panel.setFrame(frame, display: true)
+        panel.invalidateShadow()
     }
 
     private func closePanel() {

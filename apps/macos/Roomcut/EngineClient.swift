@@ -288,7 +288,9 @@ public final class LiveEngineClient: EngineClientProtocol {
     }
 
     public func audioApps() async throws -> [AudioAppClient] {
-        try await runOnQueue {
+        // A HAL read, repeated while something is turned down: not on the queue
+        // the parameter writes wait in.
+        try await runOnQueue(on: deviceQueue) {
             var buffer = [RoomcutClientAudioApp](repeating: RoomcutClientAudioApp(), count: 128)
             let count = buffer.withUnsafeMutableBufferPointer { roomcutClientAudioApps($0.baseAddress, Int32($0.count)) }
             guard count >= 0 else { throw EngineClientError.transport(count) }
@@ -296,7 +298,8 @@ public final class LiveEngineClient: EngineClientProtocol {
                 let bundle = withUnsafeBytes(of: entry.bundleID) { bytes in
                     String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
                 }
-                return AudioAppClient(pid: entry.pid, bundleID: bundle, playing: entry.playing != 0)
+                return AudioAppClient(pid: entry.pid, bundleID: bundle, playing: entry.playing != 0,
+                                      played: entry.played != 0, perProcess: entry.perProcess != 0)
             }
         }
     }
@@ -540,9 +543,9 @@ public final class LiveEngineClient: EngineClientProtocol {
         }
     }
 
-    func runOnQueue<T>(_ body: @escaping () throws -> T) async throws -> T {
+    func runOnQueue<T>(on other: DispatchQueue? = nil, _ body: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async {
+            (other ?? queue).async {
                 do {
                     continuation.resume(returning: try body())
                 } catch {

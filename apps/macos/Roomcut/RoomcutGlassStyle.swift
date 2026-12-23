@@ -143,7 +143,10 @@ struct NameFit {
     let wrapWidth: CGFloat?     // nil: one line at the name's own width
     var wraps: Bool { wrapWidth != nil }
 
-    init(_ name: String, maxWidth: CGFloat, pointSize: CGFloat = 12, weight: NSFont.Weight = .medium) {
+    // `smallerSizes` are tried in order for two lines; by default 2 and 3 points
+    // under the one-line size.
+    init(_ name: String, maxWidth: CGFloat, pointSize: CGFloat = 12, weight: NSFont.Weight = .medium,
+         smallerSizes: [CGFloat]? = nil) {
         func measure(_ size: CGFloat, width: CGFloat) -> CGSize {
             (name as NSString).boundingRect(
                 with: CGSize(width: width, height: .greatestFiniteMagnitude),
@@ -156,16 +159,24 @@ struct NameFit {
             wrapWidth = nil
             return
         }
-        // Two lines, in the largest of the smaller sizes that holds the name.
-        for smaller in [pointSize - 2, pointSize - 3] {
+        // Two lines, in the largest of the smaller sizes that holds the name
+        // without breaking a word in half.
+        let sizes = smallerSizes ?? [pointSize - 2, pointSize - 3]
+        let words = name.replacingOccurrences(of: "-", with: "- ").split(separator: " ").map(String.init)
+        func widestWord(_ size: CGFloat) -> CGFloat {
+            words.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width }
+                .max() ?? 0
+        }
+        for smaller in sizes {
             let wrapped = measure(smaller, width: maxWidth)
-            if wrapped.height < measure(smaller, width: .greatestFiniteMagnitude).height * 2.5 {
+            if widestWord(smaller) <= maxWidth,
+               wrapped.height < measure(smaller, width: .greatestFiniteMagnitude).height * 2.5 {
                 self.pointSize = smaller
                 wrapWidth = min(maxWidth, wrapped.width.rounded(.up) + 2)
                 return
             }
         }
-        self.pointSize = pointSize - 3
+        self.pointSize = sizes.last ?? pointSize
         wrapWidth = maxWidth
     }
 }

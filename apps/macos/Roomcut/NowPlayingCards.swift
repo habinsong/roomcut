@@ -33,7 +33,7 @@ extension NowPlayingView {
 
                     VStack(spacing: 6) {
                         VStack(spacing: 2) {
-                            Text(title)
+                            Text(titleLine)
                                 .font(.system(size: titleSize, weight: .semibold))
                                 .foregroundStyle(inkPrimary)
                                 .lineLimit(1)
@@ -67,7 +67,7 @@ extension NowPlayingView {
         // Now Playing card lands on the true screen centre (Cover/Mesh only).
         .offset(y: big ? 52 : 0)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("재생 정보: \(title), \(source ?? fallbackSubtitle)", "Now playing: \(title), \(source ?? fallbackSubtitle)", "再生中: \(title), \(source ?? fallbackSubtitle)", "Lecture en cours : \(title), \(source ?? fallbackSubtitle)", "Aktuelle Wiedergabe: \(title), \(source ?? fallbackSubtitle)"))
+        .accessibilityLabel(spokenNowPlaying)
     }
 
     // MARK: B (home) — full-bleed square artwork, metadata + controls stacked below
@@ -162,7 +162,7 @@ extension NowPlayingView {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("재생 정보: \(title), \(source ?? fallbackSubtitle)", "Now playing: \(title), \(source ?? fallbackSubtitle)", "再生中: \(title), \(source ?? fallbackSubtitle)", "Lecture en cours : \(title), \(source ?? fallbackSubtitle)", "Aktuelle Wiedergabe: \(title), \(source ?? fallbackSubtitle)"))
+        .accessibilityLabel(spokenNowPlaying)
     }
 
     // The square artwork bleeds to the full width.
@@ -172,15 +172,7 @@ extension NowPlayingView {
             if let img = (live != nil ? monitor.artwork : nil) {
                 ExtendedArtwork(image: img)
             } else {
-                let colors: [Color] = scheme == .dark
-                    ? [Color(hex: 0x2A2D33), Color(hex: 0x17191D)]
-                    : [Color(hex: 0xECECE8), Color(hex: 0xDADAD4)]
-                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .overlay {
-                        Image(systemName: "waveform")
-                            .font(.system(size: width * 0.16, weight: .light))
-                            .foregroundStyle(.white.opacity(0.7))
-                    }
+                artworkPlaceholder(iconSize: width * 0.16)
             }
         }
         .frame(width: width, height: width)
@@ -218,7 +210,7 @@ extension NowPlayingView {
                 let metaEmpty = artist?.nonEmpty == nil && source?.nonEmpty == nil
                 let metaColor: Color = scheme == .dark ? .white : RoomcutTokens.textSecondary(scheme)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
+                    Text(titleLine)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(RoomcutTokens.textPrimary(scheme))
                         .lineLimit(1)
@@ -242,7 +234,7 @@ extension NowPlayingView {
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("재생 정보: \(title)", "Now playing: \(title)", "再生中: \(title)", "Lecture en cours : \(title)", "Aktuelle Wiedergabe: \(title)"))
+        .accessibilityLabel(spokenNowPlaying)
     }
 
     var menuLikeStack: some View {

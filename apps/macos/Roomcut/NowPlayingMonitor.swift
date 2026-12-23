@@ -22,6 +22,8 @@ final class NowPlayingMonitor: ObservableObject {
         var artist: String
         var album: String
         var appName: String
+        var bundleIdentifier: String = ""
+        var pid: Int32 = 0
         var playing: Bool
         var duration: Double
         var elapsedTime: Double
@@ -222,6 +224,8 @@ final class NowPlayingMonitor: ObservableObject {
             artist: payload.artist,
             album: payload.album,
             appName: payload.appName,
+            bundleIdentifier: payload.bundleIdentifier,
+            pid: payload.pid,
             playing: payload.playing,
             duration: payload.duration,
             elapsedTime: payload.elapsedTime,

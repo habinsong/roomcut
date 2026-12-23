@@ -201,13 +201,16 @@ int roomcutClientSetOutputDevice(const char* uid);
 typedef struct {
     int32_t pid;
     int32_t playing;                             /* 1 while it is doing IO */
+    int32_t played;                              /* 1 once it has, since it connected */
+    int32_t perProcess;                          /* 1: "pid:<n>" sets it alone */
     char    bundleID[ROOMCUT_CLIENT_BUNDLE_ID_MAX]; /* "" without one */
 } RoomcutClientAudioApp;
 /* Fills up to `cap` entries with the apps using Roomcut Output; returns how
  * many were written. */
 int roomcutClientAudioApps(RoomcutClientAudioApp* out, int cap);
-/* Mix each listed app at its volume (0..1 on the system's volume curve); every
- * other app plays at full. Replaces the previous list; kept until coreaudiod
+/* Mix each listed bundle ID, or "pid:<n>" process, at its volume (0..1 on the
+ * system's volume curve); a process's own entry wins over its bundle's, and
+ * everything else plays at full. Replaces the previous list; kept until coreaudiod
  * restarts. */
 int roomcutClientSetAppVolumes(const char* const* bundleIDs, const float* volumes, int count);
 

@@ -138,6 +138,8 @@ void appVolumeResults() {
     CHECK(apps[0].pid == 501 && apps[0].playing == 1
               && std::strcmp(apps[0].bundleID, "com.example.music") == 0, "a playing app");
     CHECK(apps[1].pid == 502 && apps[1].playing == 0, "an idle app");
+    CHECK(apps[0].perProcess == 1 && apps[1].perProcess == 0 && apps[0].played == 1 && apps[1].played == 0,
+          "what a newer driver says, and nothing from an older one");
     CHECK(roomcutClientAudioApps(apps, 1) == 1, "no more than asked for");
     CHECK(roomcutClientAudioApps(nullptr, 8) == -3, "nowhere to write");
 

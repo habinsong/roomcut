@@ -127,8 +127,8 @@ static NSString *artworkKeyForInfo(NSDictionary *info, NSData *art) {
 
 // Covers up to this size go out exactly as received (Music, Spotify, macOS 26).
 static const NSUInteger kArtworkPassThroughBytes = 512 * 1024;
-// The app shows the cover at no more than 320 px; this leaves headroom.
-static const int kArtworkMaxPixel = 640;
+// The app decodes the cover at up to this many pixels a side (downsampledImage).
+static const int kArtworkMaxPixel = 1024;
 
 // True when no pixel is see-through. WebKit's TIFF carries an alpha channel even
 // for an opaque JPEG cover, so the channel's presence alone says nothing.
@@ -218,6 +218,7 @@ static NSDictionary *buildMetadataPayload(
     if (hasPlaying) out[@"playing"] = @(isPlaying);
 
     if (pid > 0) {
+        out[@"pid"] = @(pid);   // lets the app bring the player forward
         NSRunningApplication *app =
             [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
         if (app.bundleIdentifier) out[@"bundleIdentifier"] = app.bundleIdentifier;

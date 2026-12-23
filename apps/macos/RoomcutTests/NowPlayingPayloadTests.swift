@@ -20,6 +20,8 @@ final class NowPlayingPayloadTests: XCTestCase {
           "artist": "Artist",
           "album": "Album",
           "appName": "Music",
+          "bundleIdentifier": "com.apple.Music",
+          "pid": 4242,
           "playing": true,
           "duration": 180,
           "elapsedTime": 12.5,
@@ -35,6 +37,8 @@ final class NowPlayingPayloadTests: XCTestCase {
 
         XCTAssertEqual(payload.trackKey, "Track|Artist|180")
         XCTAssertEqual(payload.title, "Track")
+        XCTAssertEqual(payload.bundleIdentifier, "com.apple.Music")
+        XCTAssertEqual(payload.pid, 4242)
         XCTAssertEqual(payload.elapsedTime, 12.5)
         XCTAssertEqual(payload.timestamp, Date(timeIntervalSince1970: 1234))
     }

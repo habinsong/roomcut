@@ -467,9 +467,12 @@ int audioApps(std::vector<AudioApp>& out) {
         const auto pid = static_cast<CFNumberRef>(CFDictionaryGetValue(entry, CFSTR(ROOMCUT_APP_KEY_PID)));
         const auto bundle = static_cast<CFStringRef>(CFDictionaryGetValue(entry, CFSTR(ROOMCUT_APP_KEY_BUNDLE)));
         const void* playing = CFDictionaryGetValue(entry, CFSTR(ROOMCUT_APP_KEY_PLAYING));
+        const void* played = CFDictionaryGetValue(entry, CFSTR(ROOMCUT_APP_KEY_PLAYED));
+        const void* perProcess = CFDictionaryGetValue(entry, CFSTR(ROOMCUT_APP_KEY_PER_PROCESS));
         int number = 0;
         if (pid == nullptr || bundle == nullptr || !CFNumberGetValue(pid, kCFNumberIntType, &number)) continue;
-        out.push_back({number, cfToStd(bundle), playing == kCFBooleanTrue});
+        out.push_back({number, cfToStd(bundle), playing == kCFBooleanTrue, played == kCFBooleanTrue,
+                       perProcess == kCFBooleanTrue});
     }
     CFRelease(list);
     return 0;

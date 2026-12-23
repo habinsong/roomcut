@@ -72,6 +72,19 @@ struct NowPlayingView: View {
 
     var fallbackSubtitle: String { RoomcutMainPresentation.subtitle(for: display) }
 
+    // An idle card shows no title but keeps its line.
+    var titleLine: String { title.isEmpty ? " " : title }
+
+    // What VoiceOver reads for the card; an idle card still says so.
+    var spokenNowPlaying: String {
+        guard !title.isEmpty else {
+            return L("재생 정보 없음", "Nothing playing", "再生情報なし", "Aucune lecture", "Keine Wiedergabe")
+        }
+        let detail = source ?? fallbackSubtitle
+        return L("재생 정보: \(title), \(detail)", "Now playing: \(title), \(detail)", "再生中: \(title), \(detail)",
+                 "Lecture en cours : \(title), \(detail)", "Aktuelle Wiedergabe: \(title), \(detail)")
+    }
+
     var controlsEnabled: Bool {
         if live != nil { return true }
         return RoomcutMainPresentation.controlsEnabled(for: display)
@@ -153,7 +166,7 @@ struct NowPlayingView: View {
         return scheme == .dark ? .white : Color(hex: 0x3A3A3C)
     }
 
-    var menuTitle: String { live?.title ?? L("재생 정보 없음", "Nothing playing", "再生情報なし", "Aucune lecture", "Keine Wiedergabe") }
+    var menuTitle: String { live?.title ?? "" }
 
     var menuArtist: String {
         if let live { return live.artist.nonEmpty ?? live.appName }

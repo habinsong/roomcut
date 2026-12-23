@@ -193,7 +193,7 @@ public enum RoomcutMainPresentation {
     public static func subtitle(for display: NowPlayingDisplayState) -> String {
         switch display {
         case .fallback(let signalActive):
-            return signalActive ? "Signal active" : "No media metadata available"
+            return signalActive ? "Signal active" : ""
         case .fixture(_, let artist, let source, _):
             return source.isEmpty ? artist : "\(artist) · \(source)"
         }
@@ -201,8 +201,9 @@ public enum RoomcutMainPresentation {
 
     public static func title(for display: NowPlayingDisplayState) -> String {
         switch display {
-        case .fallback:
-            return fallbackTitle
+        case .fallback(let signalActive):
+            // With nothing playing the card says nothing.
+            return signalActive ? fallbackTitle : ""
         case .fixture(let title, _, _, _):
             return title
         }

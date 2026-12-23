@@ -66,7 +66,7 @@ struct WindowHandleBar: View {
             if visible && showPreset {
                 CompactPresetBadge(name: presetName, scheme: scheme)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 8)
+                    .padding(.leading, 6)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
 
@@ -155,14 +155,19 @@ struct CompactPresetBadge: View {
 
     private var ink: Color { scheme == .dark ? .white : .black }
 
+    // What is left of the pill before the "——" handle; a longer name takes two
+    // smaller lines there instead of running over it.
+    static let room: CGFloat = 44
+
     var body: some View {
-        Text(name)
-            .font(.system(size: 9, weight: .semibold))
+        FittedName(name: name, fit: Self.fit(name))
             .foregroundStyle(ink.opacity(0.48))
-            .lineLimit(1)
-            .minimumScaleFactor(0.55)
-            .frame(width: 52, alignment: .leading)
+            .frame(width: Self.room, alignment: .leading)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+
+    static func fit(_ name: String) -> NameFit {
+        NameFit(name, maxWidth: room, pointSize: 9, weight: .semibold, smallerSizes: [8, 7, 6.5, 6])
     }
 }
