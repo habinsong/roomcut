@@ -36,6 +36,15 @@ target_compile_options(test_handshake PRIVATE -Wall -Wextra)
 
 add_test(NAME handshake COMMAND test_handshake)
 
+# Per-app volume: the driver's client table on its own.
+add_executable(test_driver_clients
+  ${CMAKE_CURRENT_SOURCE_DIR}/test_driver_clients.c
+  ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutClients.c)
+target_include_directories(test_driver_clients PRIVATE ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/include)
+target_link_libraries(test_driver_clients PRIVATE roomcut_protocol Threads::Threads "-framework CoreFoundation")
+target_compile_options(test_driver_clients PRIVATE -Wall -Wextra)
+add_test(NAME driver_clients COMMAND test_driver_clients)
+
 add_executable(test_handshake_validation
   ${CMAKE_SOURCE_DIR}/engine/tests/test_handshake_validation.cpp
   ${CMAKE_SOURCE_DIR}/engine/src/Handshake.cpp
@@ -382,7 +391,8 @@ add_executable(test_driver_model
   ${CMAKE_SOURCE_DIR}/core/tests/test_driver_model.c
   ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutPlugIn.c
   ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutProperties.c
-  ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutIO.c)
+  ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutIO.c
+  ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/src/RoomcutClients.c)
 target_include_directories(test_driver_model PRIVATE ${CMAKE_SOURCE_DIR}/driver/RoomcutHAL/include)
 target_link_libraries(test_driver_model PRIVATE roomcut_protocol Threads::Threads
   ${TEST_CoreAudio_FRAMEWORK} ${TEST_CoreFoundation_FRAMEWORK})

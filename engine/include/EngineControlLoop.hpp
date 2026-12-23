@@ -344,6 +344,7 @@ private:
             case ROOMCUT_MSG_SET_KEEP_DEFAULT: onSetKeepDefault(rx); break;
             case ROOMCUT_MSG_SET_HEAD_POSE:    onSetHeadPose(rx); break;
             case ROOMCUT_MSG_PROBE_CHANNEL:    onProbeChannel(rx); break;
+            case ROOMCUT_MSG_SUSPEND_SPATIAL:  onSuspendSpatial(rx); break;
             case ROOMCUT_MSG_SET_VOLUME_BOOST: onSetVolumeBoost(rx); break;
             case ROOMCUT_MSG_GET_COMPARISON:   onGetComparison(rx); break;
             case ROOMCUT_MSG_STATE:            onState(rx); break;
@@ -702,6 +703,25 @@ private:
         const kern_return_t kr = controlReplyAck(hreq.header, ROOMCUT_MSG_SET_HEAD_POSE, 0);
         if (kr != KERN_SUCCESS) {
             std::fprintf(stderr, "[engine] head pose ack failed: %d\n", kr);
+        }
+    }
+
+    void onSuspendSpatial(RxBuffer& rx) {
+        const RoomcutSuspendSpatialRequest& sreq = rx.control.suspendSpatial;
+        const uint64_t now = mach_absolute_time();
+        const bool wasSuspended = ctx.spatialSuspendedUntil.load(std::memory_order_relaxed) > now;
+        uint64_t until = 0;
+        if (sreq.seconds != 0) {
+            mach_timebase_info_data_t timebase{};
+            mach_timebase_info(&timebase);
+            until = now + static_cast<uint64_t>(sreq.seconds) * 1000000000ull * timebase.denom / timebase.numer;
+        }
+        ctx.spatialSuspendedUntil.store(until, std::memory_order_relaxed);
+        if (wasSuspended != (until != 0))
+            std::fprintf(stderr, "[engine] space effects %s (ctl)\n", until != 0 ? "suspended" : "resumed");
+        const kern_return_t kr = controlReplyAck(sreq.header, ROOMCUT_MSG_SUSPEND_SPATIAL, 0);
+        if (kr != KERN_SUCCESS) {
+            std::fprintf(stderr, "[engine] suspend ack failed: %d\n", kr);
         }
     }
 

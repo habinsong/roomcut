@@ -21,6 +21,7 @@ public struct EngineStatus {
     public static let upmixCapability = UInt32(ROOMCUT_CLIENT_CAP_UPMIX)
     public static let headTrackingCapability = UInt32(ROOMCUT_CLIENT_CAP_HEAD_TRACKING)
     public static let bedRendererCapability = UInt32(ROOMCUT_CLIENT_CAP_BED_RENDERER)
+    public static let spatialSuspensionCapability = UInt32(ROOMCUT_CLIENT_CAP_SUSPEND_SPATIAL)
 
     public var reachable = false
     public var state: UInt32 = EngineStatus.stopped
@@ -84,6 +85,7 @@ public struct EngineStatus {
         (capabilities & Self.headTrackingCapability) != 0
     }
 
+    public var supportsSpatialSuspension: Bool { capabilities & Self.spatialSuspensionCapability != 0 }
     public var supportsBedRenderer: Bool {
         (capabilities & Self.bedRendererCapability) != 0
     }

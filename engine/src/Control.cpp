@@ -160,6 +160,26 @@ kern_return_t controlSetVolumeBoost(mach_port_t servicePort, double boost,
     return KERN_SUCCESS;
 }
 
+kern_return_t controlSuspendSpatial(mach_port_t servicePort, uint32_t seconds,
+                                    uint32_t timeoutMs, uint32_t* outStatus) {
+    RoomcutSuspendSpatialRequest req;
+    std::memset(&req, 0, sizeof(req));
+    req.msgType = ROOMCUT_MSG_SUSPEND_SPATIAL;
+    req.seconds = seconds;
+
+    RoomcutControlMsgBuffer buf;
+    kern_return_t kr = requestReply(servicePort, &req.header, sizeof(req),
+                                    ROOMCUT_MSG_SUSPEND_SPATIAL, &buf, timeoutMs);
+    if (kr != KERN_SUCCESS) {
+        return kr;
+    }
+    if (buf.reply.msgType != ROOMCUT_MSG_SUSPEND_SPATIAL) {
+        return KERN_FAILURE;
+    }
+    if (outStatus) *outStatus = buf.reply.status;
+    return KERN_SUCCESS;
+}
+
 kern_return_t controlSetHeadPose(mach_port_t servicePort, double yawDeg, bool active,
                                  uint32_t timeoutMs, uint32_t* outStatus) {
     RoomcutSetHeadPoseRequest req;

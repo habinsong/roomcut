@@ -91,6 +91,15 @@ public final class FixtureEngineClient: @preconcurrency EngineClientProtocol {
         self.liveBypass = (kind == .bypass)
     }
 
+    public func audioApps() async throws -> [AudioAppClient] {
+        guard kind != .offline else { throw EngineClientError.transport(-1) }
+        return [AudioAppClient(pid: 0, bundleID: "com.apple.Safari", playing: true),
+                AudioAppClient(pid: 0, bundleID: "com.apple.Music", playing: true),
+                AudioAppClient(pid: 0, bundleID: "com.example.A-Conference-App-With-A-Long-Name", playing: true)]
+    }
+
+    public func setAppVolumes(_ volumes: [String: Double]) async throws {}
+
     public func getState() async throws -> EngineStatus {
         if kind == .offline { throw EngineClientError.transport(-1) }
 

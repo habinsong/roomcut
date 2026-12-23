@@ -8,6 +8,7 @@
  * RoomcutIO.c (the IO path).
  */
 #include "RoomcutDriver.h"
+#include "RoomcutClients.h"
 #include "RoomcutTransport.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -263,24 +264,28 @@ static OSStatus Roomcut_DestroyDevice(AudioServerPlugInDriverRef inDriver, Audio
 
 static OSStatus Roomcut_AddDeviceClient(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, const AudioServerPlugInClientInfo* inClientInfo)
 {
-    (void)inClientInfo;
     if (inDriver != gRoomcut_DriverRef) {
         return kAudioHardwareBadObjectError;
     }
     if (inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
+    }
+    if (inClientInfo != NULL) {
+        Roomcut_ClientsAdd(inClientInfo->mClientID, inClientInfo->mProcessID, inClientInfo->mBundleID);
     }
     return kAudioHardwareNoError;
 }
 
 static OSStatus Roomcut_RemoveDeviceClient(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, const AudioServerPlugInClientInfo* inClientInfo)
 {
-    (void)inClientInfo;
     if (inDriver != gRoomcut_DriverRef) {
         return kAudioHardwareBadObjectError;
     }
     if (inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
+    }
+    if (inClientInfo != NULL) {
+        Roomcut_ClientsRemove(inClientInfo->mClientID);
     }
     return kAudioHardwareNoError;
 }

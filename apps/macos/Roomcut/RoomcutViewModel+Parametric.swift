@@ -66,14 +66,67 @@ extension RoomcutViewModel {
     }
     public var dynamicEqAvailable: Bool { status.reachable && status.supportsDynamicEq }
 
+    public enum FileImport: Equatable {
+        case measurement(MeasurementCorrection)
+        case filters(EqualizerImport)
+    }
+
+    // A file from the listener: either an equalizer somebody made (APO/AutoEq
+    // filter lines) or a measured response to flatten. Either way all six bands
+    // are replaced, the unused ones off, as one undo step.
+    public func importEqFile(_ data: Data) -> FileImport? {
+        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+        if let text, EqualizerFile.looksLikeFilterFile(text) {
+            return importFilters(EqualizerFile.parse(text)).map(FileImport.filters)
+        }
+        return importMeasurement(data).map(FileImport.measurement)
+    }
+
+    private func importFilters(_ file: EqualizerFile) -> EqualizerImport? {
+        guard ensureParametricAvailable() else { return nil }
+        do {
+            let imported = try EqualizerImport.make(file, sampleRate: audioFormat?.sampleRate ?? 48000,
+                                                    frequency: Self.parametricFreqRange,
+                                                    gain: Self.parametricGainRange,
+                                                    q: Self.parametricQRange)
+            beginParameterEdit()
+            for (index, band) in imported.bands.enumerated() { setParametricBand(index, band) }
+            if let preamp = imported.preampDb {
+                preampDb = Self.clamp(preamp, Self.preampRange.lowerBound, Self.preampRange.upperBound)
+            }
+            endParameterEdit()
+            return imported
+        } catch EqualizerImport.Failure.graphicEq {
+            errorBanner = L("GraphicEQ 형식은 지원하지 않습니다. ParametricEQ 파일을 골라 주세요",
+                            "GraphicEQ files are not supported. Choose the ParametricEQ file",
+                            "GraphicEQ 形式には対応していません。ParametricEQ ファイルを選んでください",
+                            "Le format GraphicEQ n’est pas pris en charge. Choisissez le fichier ParametricEQ",
+                            "GraphicEQ-Dateien werden nicht unterstützt. Wählen Sie die ParametricEQ-Datei")
+        } catch EqualizerImport.Failure.perChannel {
+            errorBanner = L("채널별 필터가 있는 파일은 지원하지 않습니다",
+                            "Files with per-channel filters are not supported",
+                            "チャンネル別フィルターを含むファイルには対応していません",
+                            "Les fichiers avec des filtres par canal ne sont pas pris en charge",
+                            "Dateien mit kanalweisen Filtern werden nicht unterstützt")
+        } catch {
+            errorBanner = L("읽을 수 있는 필터가 없는 파일입니다",
+                            "The file has no filters that can be read",
+                            "読み取れるフィルターがないファイルです",
+                            "Aucun filtre lisible dans ce fichier",
+                            "Die Datei enthält keine lesbaren Filter")
+        }
+        return nil
+    }
+
     // A measured response from a file becomes the parametric bands that flatten
-    // it: all six replaced, the unused ones off. Nil, with the banner saying why,
-    // when the file gives nothing to fit.
+    // it. Nil, with the banner saying why, when the file gives nothing to fit.
     public func importMeasurement(_ data: Data) -> MeasurementCorrection? {
         guard ensureParametricAvailable() else { return nil }
         do {
             let correction = try MeasurementCorrection.fit(data, sampleRate: audioFormat?.sampleRate ?? 48000)
+            beginParameterEdit()
             for (index, band) in correction.bands.enumerated() { setParametricBand(index, band) }
+            endParameterEdit()
             return correction
         } catch MeasurementCorrection.Failure.outOfRange {
             errorBanner = L("측정 곡선이 20 Hz – 16 kHz를 충분히 덮지 않습니다",

@@ -122,6 +122,13 @@ final class AppPreferences: ObservableObject {
     @Published private(set) var appearance: RoomcutAppearance
     @Published private(set) var themeSync: Bool
     @Published private(set) var language: AppLanguage
+    @Published private(set) var hotkeysEnabled: Bool
+    @Published private(set) var hotkeys: [HotkeyAction: HotkeyBinding]
+    @Published private(set) var updateCheckEnabled: Bool
+    @Published private(set) var suspendsSpaceInCalls: Bool
+    // Per-app volume, by bundle ID; only apps that were changed.
+    private(set) var appVolumes: [String: Double]
+    private(set) var mutedApps: Set<String>
     private let defaults: UserDefaults
     private enum Key {
         static let theme = "com.roomcut.nowPlayingTheme"
@@ -131,6 +138,12 @@ final class AppPreferences: ObservableObject {
         static let language = "com.roomcut.language"
         static let speakerSpacePreset = "com.roomcut.space.preset.speaker"
         static let headphoneSpacePreset = "com.roomcut.space.preset.headphone"
+        static let hotkeysEnabled = "com.roomcut.hotkeys.enabled"
+        static let hotkeys = "com.roomcut.hotkeys.bindings"
+        static let updateCheck = "com.roomcut.update.enabled"
+        static let suspendsSpaceInCalls = "com.roomcut.calls.suspendsSpace"
+        static let appVolumes = "com.roomcut.apps.volumes"
+        static let mutedApps = "com.roomcut.apps.muted"
     }
 
     init(defaults: UserDefaults) {
@@ -140,7 +153,60 @@ final class AppPreferences: ObservableObject {
         appearance = defaults.string(forKey: Key.appearance).flatMap(RoomcutAppearance.init(rawValue:)) ?? .system
         themeSync = defaults.bool(forKey: Key.themeSync)
         language = defaults.string(forKey: Key.language).flatMap(AppLanguage.init(rawValue:)) ?? .auto
+        // These three are on until switched off.
+        hotkeysEnabled = defaults.object(forKey: Key.hotkeysEnabled) as? Bool ?? true
+        hotkeys = Self.loadHotkeys(defaults)
+        updateCheckEnabled = defaults.object(forKey: Key.updateCheck) as? Bool ?? true
+        suspendsSpaceInCalls = defaults.object(forKey: Key.suspendsSpaceInCalls) as? Bool ?? true
+        appVolumes = (defaults.dictionary(forKey: Key.appVolumes) as? [String: Double] ?? [:])
+            .filter { $0.value >= 0 && $0.value <= 1 }
+        mutedApps = Set(defaults.stringArray(forKey: Key.mutedApps) ?? [])
         AppLanguage.preference = language
+    }
+
+    private static func loadHotkeys(_ defaults: UserDefaults) -> [HotkeyAction: HotkeyBinding] {
+        guard let data = defaults.data(forKey: Key.hotkeys),
+              let stored = try? JSONDecoder().decode([String: HotkeyBinding].self, from: data) else {
+            return HotkeyBinding.defaults
+        }
+        var result: [HotkeyAction: HotkeyBinding] = [:]
+        for (key, binding) in stored {
+            if let action = HotkeyAction(rawValue: key), binding.isUsable { result[action] = binding }
+        }
+        return result
+    }
+
+    func setUpdateCheckEnabled(_ value: Bool) { updateCheckEnabled = value; defaults.set(value, forKey: Key.updateCheck) }
+
+    func setAppVolume(_ volume: Double, muted: Bool, for bundleIDs: [String]) {
+        for bundle in bundleIDs {
+            appVolumes[bundle] = volume < 1 ? volume : nil
+            if muted { mutedApps.insert(bundle) } else { mutedApps.remove(bundle) }
+        }
+        defaults.set(appVolumes, forKey: Key.appVolumes)
+        defaults.set(mutedApps.sorted(), forKey: Key.mutedApps)
+    }
+
+    func setSuspendsSpaceInCalls(_ value: Bool) {
+        suspendsSpaceInCalls = value
+        defaults.set(value, forKey: Key.suspendsSpaceInCalls)
+    }
+
+    func setHotkeysEnabled(_ value: Bool) { hotkeysEnabled = value; defaults.set(value, forKey: Key.hotkeysEnabled) }
+    // nil clears the action. A combination belongs to one action only.
+    func setHotkey(_ binding: HotkeyBinding?, for action: HotkeyAction) {
+        var next = hotkeys
+        if let binding {
+            guard binding.isUsable else { return }
+            for (other, existing) in next where other != action
+                && existing.keyCode == binding.keyCode && existing.modifiers == binding.modifiers {
+                next[other] = nil
+            }
+        }
+        next[action] = binding
+        hotkeys = next
+        let stored = Dictionary(uniqueKeysWithValues: next.map { ($0.key.rawValue, $0.value) })
+        if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: Key.hotkeys) }
     }
 
     func setTheme(_ value: RoomcutNowPlayingTheme) { theme = value; defaults.set(value.rawValue, forKey: Key.theme) }

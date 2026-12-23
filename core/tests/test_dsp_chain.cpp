@@ -640,7 +640,76 @@ static void test_speaker_upmix_folds_and_stays_mono_safe() {
           "a head angle changes nothing on speakers");
 }
 
+// A call suspends the Space effects without touching the parameters: what comes
+// out is what the same sound gives with those effects off, EQ and all, and it
+// comes back when released, without a step either way.
+static void test_suspending_the_space_effects() {
+    ChainParams plain = ChainParams::flat();
+    plain.spatialMode = 1.0;
+    plain.eqGainsDb[5] = 4.0;
+    plain.preampDb = -4.0;
+    ChainParams staged = plain;
+    staged.spatialMode = 2.0;
+    staged.spatialWidth = 60.0;
+    staged.crossfeed = 40.0;
+    staged.roomType = 2.0;
+    staged.roomAmount = 70.0;
+    staged.surroundType = 3.0;
+
+    const std::size_t frames = static_cast<std::size_t>(kFs * 1.5);
+    std::vector<float> input(frames * 2);
+    unsigned state = 22695477u;
+    for (std::size_t f = 0; f < frames; ++f) {
+        state = state * 1103515245u + 12345u;
+        const double noise = (double)((state >> 8) & 0xFFFFu) / 32768.0 - 1.0;
+        const double mid = 0.25 * std::sin(2.0 * M_PI * 500.0 * (double)f / kFs);
+        input[f * 2] = static_cast<float>(mid + 0.15 * noise);
+        input[f * 2 + 1] = static_cast<float>(mid - 0.15 * noise);
+    }
+    const auto render = [&](const ChainParams& params, bool suspended, bool tracking) {
+        DSPChain chain;
+        chain.prepare(kFs, 2);
+        chain.setParams(params);
+        chain.setHeadPose(30.0, tracking);
+        chain.setSpatialSuspended(suspended);
+        chain.reset();
+        std::vector<float> buf = input;
+        chain.processInterleaved(buf.data(), frames);
+        CHECK(chain.params() == params, "suspending leaves the parameters alone");
+        return std::vector<float>(buf.begin() + buf.size() / 2, buf.end());
+    };
+    const auto worst = [](const std::vector<float>& a, const std::vector<float>& b) {
+        double diff = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i) diff = std::max(diff, std::fabs((double)a[i] - (double)b[i]));
+        return diff;
+    };
+    const std::vector<float> without = render(plain, false, false);
+    CHECK(worst(render(staged, false, true), without) > 0.01, "the stage is audible to begin with");
+    CHECK(worst(render(staged, true, true), without) < 1e-6, "suspended, only the rest renders");
+
+    DSPChain chain;
+    chain.prepare(kFs, 2);
+    chain.setParams(staged);
+    chain.reset();
+    std::vector<float> buf = input;
+    const std::size_t third = frames / 3;
+    chain.processInterleaved(buf.data(), third);
+    chain.setSpatialSuspended(true);
+    chain.processInterleaved(buf.data() + third * 2, third);
+    chain.setSpatialSuspended(false);
+    chain.processInterleaved(buf.data() + third * 4, frames - 2 * third);
+    double step = 0.0, usual = 0.0;
+    for (std::size_t f = 1; f < frames; ++f) {
+        const double d = std::fabs((double)buf[f * 2] - (double)buf[f * 2 - 2]);
+        const bool atToggle = (f >= third && f < third + 4800) || (f >= 2 * third && f < 2 * third + 4800);
+        if (atToggle) step = std::max(step, d);
+        else if (f > 4800) usual = std::max(usual, d);
+    }
+    CHECK(step <= usual * 1.25, "no click when suspending or releasing");
+}
+
 int main() {
+    test_suspending_the_space_effects();
     test_flat_level_transparent();
     test_bypass_passthrough();
     test_bypass_transparent_on_hot_signal();

@@ -46,6 +46,9 @@ inline bool normalizeControlRequest(RoomcutControlMsgBuffer& buffer) {
         valid = sizeMatches(size, sizeof(RoomcutSetHeadPoseRequest))
             && buffer.setHeadPose.active <= 1 && std::isfinite(buffer.setHeadPose.yawDeg);
         break;
+    case ROOMCUT_MSG_SUSPEND_SPATIAL:
+        valid = sizeMatches(size, sizeof(RoomcutSuspendSpatialRequest)) && buffer.suspendSpatial.seconds <= 60;
+        break;
     case ROOMCUT_MSG_PROBE_CHANNEL:
         valid = sizeMatches(size, sizeof(RoomcutProbeChannelRequest))
             && buffer.probeChannel.seconds > 0.0 && buffer.probeChannel.seconds <= 10.0

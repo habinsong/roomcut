@@ -99,4 +99,70 @@ extension RoomcutViewModel {
     public func setAppearance(_ appearance: RoomcutAppearance) { preferences.setAppearance(appearance) }
     public func setThemeSync(_ on: Bool) { preferences.setThemeSync(on) }
     public func setLanguage(_ language: AppLanguage) { preferences.setLanguage(language) }
+    public func setHotkeysEnabled(_ on: Bool) { preferences.setHotkeysEnabled(on) }
+
+    public func setSuspendsSpaceInCalls(_ on: Bool) {
+        preferences.setSuspendsSpaceInCalls(on)
+        if !on {
+            callHold = CallHold()
+            applyCallState(false, now: Date())
+        }
+    }
+
+    // One reading of the call detector. The engine is told while the call lasts,
+    // for a little longer each time, so it recovers by itself if the app dies.
+    public func observeCall(detected: Bool, now: Date = Date()) {
+        guard suspendsSpaceInCalls else { return }
+        applyCallState(callHold.update(detected: detected, now: now), now: now)
+    }
+
+    static let suspensionSeconds = 15
+    static let suspensionRenewal: TimeInterval = 3
+
+    private func applyCallState(_ active: Bool, now: Date) {
+        if callActive != active { callActive = active }
+        guard status.reachable, status.supportsSpatialSuspension else {
+            spatialSuspensionSentAt = nil
+            return
+        }
+        let seconds: Int
+        if active {
+            if let sent = spatialSuspensionSentAt, now.timeIntervalSince(sent) < Self.suspensionRenewal { return }
+            seconds = Self.suspensionSeconds
+            spatialSuspensionSentAt = now
+        } else {
+            guard spatialSuspensionSentAt != nil else { return }
+            seconds = 0
+            spatialSuspensionSentAt = nil
+        }
+        // In order: a renewal overtaken by the release would hold the effects off
+        // until it ran out.
+        spatialSuspensionSend = Task { [client, previous = spatialSuspensionSend] in
+            await previous?.value
+            try? await client.suspendSpatial(seconds: seconds)
+        }
+    }
+
+    public func setUpdateCheckEnabled(_ on: Bool) {
+        preferences.setUpdateCheckEnabled(on)
+        if !on { availableUpdate = nil }
+    }
+
+    // Asks once a day while turned on; a check that could not be made is tried
+    // again at the next call. `now` and `fetch` are there for tests.
+    public func checkForUpdate(appVersion: String, force: Bool = false, now: Date = Date(),
+                               fetch: ReleaseFetch = UpdateCheck.urlSessionFetch) async {
+        guard updateCheckEnabled, let current = AppVersion(appVersion) else { return }
+        // A launch always asks: what an earlier run found is not kept.
+        if !force, let last = updateCheckedAt, now.timeIntervalSince(last) < UpdateCheck.interval, last <= now {
+            return
+        }
+        guard let release = await UpdateCheck.latest(appVersion: appVersion, fetch: fetch),
+              updateCheckEnabled else { return }
+        updateCheckedAt = now
+        availableUpdate = release.version > current ? release : nil
+    }
+    public func setHotkey(_ binding: HotkeyBinding?, for action: HotkeyAction) {
+        preferences.setHotkey(binding, for: action)
+    }
 }

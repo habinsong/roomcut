@@ -107,6 +107,19 @@ public:
     // 0..1: how much of the headphone bed the attached renderer renders now.
     double externalBedGain() const { return head_.externalBedGain(); }
 
+    // Renders with the Space effects left out (stereo field, crossfeed, room,
+    // upmix, head tracking) while the stored parameters stay as they are: a
+    // voice call should reach the ears unstaged. EQ, dynamics and gain go on.
+    void setSpatialSuspended(bool suspended) {
+        if (spatialSuspended_ == suspended) return;
+        spatialSuspended_ = suspended;
+        applyRoom();
+        applyHeadPose();
+        pathsDirty_ = true;
+        if (!transitioning_) beginTransition();
+    }
+    bool spatialSuspended() const { return spatialSuspended_; }
+
     bool bypassed() const { return bypass_; }
 
     void reset() {
@@ -201,10 +214,23 @@ private:
     // Both outputs get a room, but not the same one: headphones need the whole
     // space rebuilt, speakers already sit in a real room and get only its late
     // field (see RoomSim). Bypass silences it like everything else.
+    // The stored parameters as they are to be rendered now.
+    ChainParams renderedParams() const {
+        ChainParams p = params_;
+        if (!spatialSuspended_) return p;
+        const int mode = static_cast<int>(std::lround(p.spatialMode));
+        p.spatialMode = (mode == 1 || mode == 2) ? 1.0 : 0.0;
+        p.spatialWidth = p.centerFocus = p.crossfeed = p.roomReduce = 0.0;
+        p.roomType = 0.0;
+        p.surroundType = 0.0;
+        return p;
+    }
+
     void applyRoom() {
-        const int mode = static_cast<int>(std::lround(params_.spatialMode));
+        const ChainParams shown = renderedParams();
+        const int mode = static_cast<int>(std::lround(shown.spatialMode));
         const bool headphone = (mode == 1 || mode == 2);
-        int type = bypass_ ? 0 : static_cast<int>(std::lround(params_.roomType));
+        int type = bypass_ ? 0 : static_cast<int>(std::lround(shown.roomType));
         // A virtual loudspeaker with no reflections stays inside the listener's
         // head. The literature is blunt about it — virtualisers built on the
         // direct-path HRTF alone do not externalise, because the head gives no
@@ -218,13 +244,13 @@ private:
         // its full 0-100 travel and the amount it asks for is halved on the way
         // in — same control, half the reverb, which is what a real room leaves
         // space for.
-        double amount = headphone ? params_.roomAmount : params_.roomAmount * 0.5;
+        double amount = headphone ? shown.roomAmount : shown.roomAmount * 0.5;
         // Every surround choice carries its own room while the Room control is
         // Off, so choosing one changes the space as well as the layout (see
         // surroundRoom); a room the listener picked always wins.
         bool roomProfileHeadphone = headphone;
         if (!bypass_ && type == 0) {
-            const SurroundRoom room = surroundRoom(mode, static_cast<int>(std::lround(params_.surroundType)));
+            const SurroundRoom room = surroundRoom(mode, static_cast<int>(std::lround(shown.surroundType)));
             type = room.type;
             amount = room.amount;
             roomProfileHeadphone = room.withReflections;
@@ -262,18 +288,19 @@ private:
     //   - The upmix also retires the older ambience surround, which spreads the
     //     same material a cruder way.
     void applyHeadPose() {
-        const int mode = static_cast<int>(std::lround(params_.spatialMode));
+        const ChainParams shown = renderedParams();
+        const int mode = static_cast<int>(std::lround(shown.spatialMode));
         const bool headphone = (mode == 1 || mode == 2);
-        const int surround = static_cast<int>(std::lround(params_.surroundType));
+        const int surround = static_cast<int>(std::lround(shown.surroundType));
         const bool upmixing = !bypass_ && surround >= Upmixer::k51;
-        const bool tracking = headActive_ && headphone && !bypass_;
+        const bool tracking = headActive_ && headphone && !bypass_ && !spatialSuspended_;
         const bool ambience = !bypass_ && !upmixing && (mode == 2 || mode == 3);
         head_.setHeadphone(headphone);
         head_.setLayout(upmixing ? surround : Upmixer::kOff);
-        head_.setSurroundLevels(params_.centerWidth, params_.surroundDepth);
+        head_.setSurroundLevels(shown.centerWidth, shown.surroundDepth);
         head_.setAmbience(ambience);
         head_.setVirtualFront(tracking);
-        head_.setPreferExternalBed(std::lround(params_.bedRenderer) != 1);
+        head_.setPreferExternalBed(std::lround(shown.bedRenderer) != 1);
         head_.setEnabled(tracking || upmixing || ambience);
         levelMatching_ = upmixing || ambience || roomOn_;
         levelSpeaker_ = !headphone;
@@ -283,7 +310,7 @@ private:
     // What the tonal paths get: the stored parameters with whatever the stage
     // has taken over removed, so the two can never both render it.
     ChainParams pathParams() const {
-        ChainParams p = params_;
+        ChainParams p = renderedParams();
         const int mode = static_cast<int>(std::lround(p.spatialMode));
         const bool headphone = (mode == 1 || mode == 2);
         const int surround = static_cast<int>(std::lround(p.surroundType));
@@ -367,6 +394,7 @@ private:
     // the next crossfade, so it cannot be lost while one is already running.
     bool pathsDirty_ = false;
     bool bypass_ = false;
+    bool spatialSuspended_ = false;
     bool safeBypass_ = false;
     double mix_ = 1.0;
     double mixTarget_ = 1.0;

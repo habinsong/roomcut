@@ -10,6 +10,7 @@ add_library(RoomcutHAL MODULE
   src/RoomcutPlugIn.c
   src/RoomcutProperties.c
   src/RoomcutIO.c
+  src/RoomcutClients.c
   src/RoomcutTransport.c)
 
 target_include_directories(RoomcutHAL PRIVATE

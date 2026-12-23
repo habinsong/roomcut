@@ -86,7 +86,8 @@ typedef enum {
     ROOMCUT_MSG_SET_COMPARISON = 13,
     ROOMCUT_MSG_GET_COMPARISON = 14,
     ROOMCUT_MSG_SET_HEAD_POSE  = 15, /* app -> engine: live head orientation */
-    ROOMCUT_MSG_PROBE_CHANNEL  = 16  /* CLI -> engine: listening-test burst on one upmix channel */
+    ROOMCUT_MSG_PROBE_CHANNEL  = 16, /* CLI -> engine: listening-test burst on one upmix channel */
+    ROOMCUT_MSG_SUSPEND_SPATIAL = 17 /* app/CLI -> engine: leave the Space effects out for a while */
 } RoomcutMsgType;
 
 typedef enum {

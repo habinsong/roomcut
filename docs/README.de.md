@@ -37,6 +37,10 @@ iOS-inspirierte, moderne Ästhetik trifft auf professionelle Audioverarbeitung: 
 - **Room Tune**: Einfache akustische Einmessung und Resonanzkorrektur über ein iPhone als Messmikrofon (Continuity Camera).
 - **Gerätespezifische Presets**: 25 Werkspresets und automatische Preset-Umschaltung je nach verbundenem Ausgabegerät.
 - **Now Playing & Audio-Inspektor**: Cover-Art, synchrone Songtexte via LRCLIB sowie Echtzeit-Messung von Peak, RMS, Stereobreite, Latenz und Limiter-Aktivität.
+- **Lautstärke pro App**: Eine App leiser oder stumm schalten, ohne die anderen zu ändern.
+- **EQ-Import**: Messdateien oder parametrische EQs aus AutoEq / Equalizer APO laden und auf die sechs Bänder anpassen.
+- **Anrufe**: Solange ein Anruf das Mikrofon nutzt, werden die Raumeffekte abgeschaltet. Standardmäßig an; der EQ bleibt.
+- **Kurzbefehle und Links**: Globale Tastenkürzel (standardmäßig an) und `roomcut://`-Links für Bypass, Presets und Ausgabegerät. Zum Beispiel `open roomcut://bypass/toggle` oder `open "roomcut://preset?name=Flat"`.
 
 ## Systemanforderungen
 
@@ -75,7 +79,7 @@ sudo bash scripts/uninstall-driver.sh
 
 ## Datenschutz
 
-Roomcut verarbeitet alle Audiodaten ausschließlich lokal auf dem Gerät. Es werden keinerlei Audiodaten oder Nutzungsstatistiken übertragen. Lediglich die synchrone Songtext-Suche fragt Metadaten (Titel, Interpret) über die offene API von LRCLIB ab und speichert sie lokal im Cache; sie lässt sich in den Einstellungen abschalten.
+Roomcut verarbeitet alle Audiodaten ausschließlich lokal auf dem Gerät. Es werden keinerlei Audiodaten oder Nutzungsstatistiken übertragen. Lediglich die synchrone Songtext-Suche fragt Metadaten (Titel, Interpret) über die offene API von LRCLIB ab und speichert sie lokal im Cache; sie lässt sich in den Einstellungen abschalten. Außerdem fragt Roomcut einmal täglich bei GitHub nach einer neuen Version; auch das lässt sich in den Einstellungen abschalten.
 
 ## Lizenz
 

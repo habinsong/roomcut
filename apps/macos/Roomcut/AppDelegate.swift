@@ -18,6 +18,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var mainWindow: RoomcutMainWindow?
     private var statusObs: AnyCancellable?
     private var editMenu: SoundEditMenuController?
+    private var hotkeys: GlobalHotkeys?
+    private var hotkeyObs: AnyCancellable?
+    private var feedbackGeneration = 0
+    private var updateTimer: Timer?
+    private var callTimer: Timer?
+    private var callObs: AnyCancellable?
+    private var readingCalls = false
+    private let callQueue = DispatchQueue(label: "com.roomcut.call-detector", qos: .utility)
+    // URL commands that arrived before the engine was reachable (a launch from a URL).
+    private var waitingCommands: [AppCommand] = []
+    private var waitingObs: AnyCancellable?
 
     override init() {
         if let kind = AppLaunch.fixtureKind {
@@ -44,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         setupStatusItem()
+        setupHotkeys()
         editMenu = SoundEditMenuController(model: model)
         DispatchQueue.main.async { [weak self] in self?.editMenu?.install() }
         model.startPolling()
@@ -61,6 +73,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             scheduleEngineStartRetry(attempt: 1)
         }
         if AppLaunch.fixtureKind == nil { monitor.start() }
+        scheduleUpdateChecks()
+        watchForCalls()
+    }
+
+    // While turned on, look once a second at what is capturing and playing. The
+    // Core Audio reads stay off the main thread: a busy audio server can stall them.
+    private func watchForCalls() {
+        guard AppLaunch.fixtureKind == nil else { return }
+        callTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.readCallState() }
+        }
+        callObs = model.$callActive.dropFirst().removeDuplicates().sink { [weak self] active in
+            guard let self, self.model.status.supportsSpatialSuspension else { return }
+            self.showFeedback(active
+                ? L("통화 중 — 공간 효과 끔", "In a call — Space off", "通話中 — 空間効果オフ",
+                    "Appel — effets d'espace coupés", "Anruf — Raumeffekte aus")
+                : L("공간 효과 다시 켬", "Space back on", "空間効果を再開",
+                    "Effets d'espace rétablis", "Raumeffekte wieder an"))
+        }
+    }
+
+    private func readCallState() {
+        guard model.suspendsSpaceInCalls, !readingCalls else { return }
+        readingCalls = true
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        callQueue.async { [weak self] in
+            let detected = CallDetector.isCall(CallDetector.currentProcesses(), ownPID: ownPID)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.readingCalls = false
+                self.model.observeCall(detected: detected)
+            }
+        }
+    }
+
+    // The model decides whether a check is due (once a day, and only when the
+    // listener turned it on); this only gives it the chance.
+    private func scheduleUpdateChecks() {
+        guard AppLaunch.fixtureKind == nil, let version = UpdateCheck.runningVersion else { return }
+        Task { await model.checkForUpdate(appVersion: version) }
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.model.checkForUpdate(appVersion: version) }
+        }
     }
 
     private func scheduleEngineStartRetry(attempt: Int) {
@@ -89,6 +144,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return  // healthy (or genuinely streaming) — stop retrying
             }
             self.scheduleEngineStartRetry(attempt: attempt + 1)
+        }
+    }
+
+    // MARK: - Shortcuts and roomcut:// URLs
+
+    private func setupHotkeys() {
+        guard AppLaunch.fixtureKind == nil else { return }
+        hotkeys = GlobalHotkeys { [weak self] action in self?.run(action.command) }
+        // Registered exactly while wanted: on, and nothing being recorded.
+        hotkeyObs = model.objectWillChange
+            .receive(on: RunLoop.main)
+            .map { [weak self] _ -> [HotkeyAction: HotkeyBinding] in
+                guard let self, self.model.hotkeysEnabled, !self.model.recordingHotkey else { return [:] }
+                return self.model.hotkeys
+            }
+            .prepend(model.hotkeysEnabled ? model.hotkeys : [:])
+            .removeDuplicates()
+            .sink { [weak self] bindings in
+                guard let self, let hotkeys = self.hotkeys else { return }
+                let refused = hotkeys.register(bindings)
+                if !bindings.isEmpty && self.model.unavailableHotkeys != refused {
+                    self.model.unavailableHotkeys = refused
+                }
+            }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for command in urls.compactMap(AppCommand.init(url:)) { run(command) }
+    }
+
+    private func run(_ command: AppCommand) {
+        guard model.status.reachable else {
+            waitForEngine(then: command)
+            return
+        }
+        if let text = model.perform(command) { showFeedback(text) }
+    }
+
+    private func waitForEngine(then command: AppCommand) {
+        waitingCommands.append(command)
+        guard waitingObs == nil else { return }
+        waitingObs = model.$status
+            .map(\.reachable)
+            .filter { $0 }
+            .first()
+            // Preset and device lists arrive with the next poll.
+            .delay(for: .seconds(1), scheduler: RunLoop.main)
+            .timeout(.seconds(20), scheduler: RunLoop.main)
+            .sink(receiveCompletion: { [weak self] _ in
+                self?.waitingCommands = []
+                self?.waitingObs = nil
+            }, receiveValue: { [weak self] _ in
+                guard let self else { return }
+                let commands = self.waitingCommands
+                self.waitingCommands = []
+                for command in commands {
+                    if let text = self.model.perform(command) { self.showFeedback(text) }
+                }
+            })
+    }
+
+    // The result beside the menu bar icon for a moment: the shortcut has no
+    // window of its own to show it in.
+    private func showFeedback(_ text: String) {
+        guard let button = statusItem?.button else { return }
+        feedbackGeneration += 1
+        let generation = feedbackGeneration
+        button.imagePosition = .imageLeading
+        button.title = " " + (text.count > 28 ? String(text.prefix(27)) + "…" : text)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            guard let self, self.feedbackGeneration == generation else { return }
+            self.statusItem?.button?.title = ""
+            self.statusItem?.button?.imagePosition = .imageOnly
         }
     }
 

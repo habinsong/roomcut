@@ -59,6 +59,15 @@ cat > "${APP}/Contents/Info.plist" <<'PLIST'
     <string>26.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.roomcut.app</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>roomcut</string></array>
+        </dict>
+    </array>
     <key>NSMotionUsageDescription</key>
     <string>Roomcut이 AirPods의 머리 방향을 읽어 화면 쪽으로 음상을 고정합니다.</string>
     <key>NSMicrophoneUsageDescription</key>

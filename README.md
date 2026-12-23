@@ -34,6 +34,10 @@ Roomcut is a native macOS application that controls and enhances all Mac audio s
 - **Room Tune**: Measure room resonances via Continuity Camera using your iPhone microphone and generate cut-only correction presets.
 - **25 Built-in Presets**: Tailored curves for built-in speakers, headphones, and AirPods, plus custom JSON preset import/export.
 - **Now Playing & Inspect**: Menu bar playback controls, synchronized lyrics via [LRCLIB](https://lrclib.net), and real-time audio telemetry (Peak, RMS, correlation, latency).
+- **App Volumes**: Turn down or mute one app without touching the others.
+- **EQ Import**: Load a measurement file or an AutoEq / Equalizer APO parametric EQ and fit it to the six bands.
+- **Calls**: The space effects switch off while a call is using the microphone. On by default; EQ stays.
+- **Shortcuts & Links**: Global shortcuts (on by default) and `roomcut://` links for bypass, presets and output device. For example, `open roomcut://bypass/toggle` or `open "roomcut://preset?name=Flat"`.
 - **Multilingual**: English, 한국어, 日本語, Français, Deutsch.
 
 ## Installation
@@ -63,9 +67,9 @@ sudo bash scripts/install-driver.sh
 
 - **Platform**: Apple Silicon Mac running macOS 26 (Tahoe) or later.
 - **Format**: 2-channel stereo only (multichannel audio is automatically downmixed by macOS).
-- **System-wide Scope**: Applies globally to all system output; per-app processing is not supported.
+- **System-wide Scope**: EQ and effects apply to all system output. Per app, only volume and mute can be set.
 - **Background Daemon**: The DSP engine runs as a system LaunchDaemon (`RoomcutAudioEngine`), ensuring audio processing continues even when the window is closed.
-- **Privacy First**: Audio never leaves your Mac. Network requests are strictly limited to on-demand lyrics lookup (LRCLIB), which you can turn off in Settings.
+- **Privacy First**: Audio never leaves your Mac. The network is used for lyrics lookup (LRCLIB), and for checking GitHub once a day for a new release. Both can be turned off in Settings.
 
 ## Uninstall
 

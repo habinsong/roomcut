@@ -127,6 +127,9 @@ struct EngineContext {
     // thread reads; never persisted.
     std::atomic<uint32_t>  headYawBits{0};
     std::atomic<bool>      headPoseActive{false};
+    // The Space effects are left out while mach_absolute_time() is before this
+    // (SUSPEND_SPATIAL). Control writes, render reads; never persisted.
+    std::atomic<uint64_t>  spatialSuspendedUntil{0};
     // Listening-test burst (PROBE_CHANNEL). The control thread writes the three
     // values, then bumps the generation; the render thread starts the burst when
     // the generation moves. probeSeen is render-thread only.
@@ -213,6 +216,10 @@ void pullRender(void* vctx, float* dst, uint32_t frames, uint32_t channels) {
     ComparisonSettings params;
     if (ctx->params.readLatest(params)) ctx->render.setComparison(params);
     ctx->render.setBypass(ctx->bypassRequested.load(std::memory_order_relaxed));
+    {
+        const uint64_t until = ctx->spatialSuspendedUntil.load(std::memory_order_relaxed);
+        ctx->render.setSpatialSuspended(until != 0 && mach_absolute_time() < until);
+    }
     // Head orientation is read straight off an atomic each block: it changes
     // tens of times a second and must never take the parameter path, which
     // crossfades the whole chain on every change.

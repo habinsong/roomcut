@@ -6,6 +6,7 @@
  * Compiled into the SwiftPM target CRoomcutClient (see Package.swift).
  */
 #include "roomcut_client.h"
+#include "roomcut_volume.h"
 
 #include "Control.hpp"
 #include "EngineConnection.hpp"
@@ -274,6 +275,32 @@ int roomcutClientSetKeepDefault(int on) {
     });
 }
 
+int roomcutClientAudioApps(RoomcutClientAudioApp* out, int cap) {
+    if (out == nullptr || cap < 0) return -3;
+    std::vector<devices::AudioApp> apps;
+    const int result = devices::audioApps(apps);
+    if (result != 0) return result;
+    int written = 0;
+    for (const auto& app : apps) {
+        if (written >= cap) break;
+        out[written].pid = app.pid;
+        out[written].playing = app.playing ? 1 : 0;
+        std::snprintf(out[written].bundleID, sizeof(out[written].bundleID), "%s", app.bundleID.c_str());
+        ++written;
+    }
+    return written;
+}
+
+int roomcutClientSetAppVolumes(const char* const* bundleIDs, const float* volumes, int count) {
+    if (count < 0 || (count > 0 && (bundleIDs == nullptr || volumes == nullptr))) return -3;
+    std::vector<std::pair<std::string, float>> gains;
+    for (int i = 0; i < count; ++i) {
+        if (bundleIDs[i] == nullptr || !std::isfinite(volumes[i])) return -3;
+        gains.emplace_back(bundleIDs[i], roomcut_volume_gain(volumes[i]));
+    }
+    return devices::setAppGains(gains);
+}
+
 int roomcutClientOutputDeviceCount(void) {
     return (int)devices::realOutputs().size();
 }
@@ -479,6 +506,15 @@ int roomcutClientSetHeadPose(double yawDeg, int active) {
     });
 }
 
+int roomcutClientSuspendSpatial(int seconds) {
+    if (seconds < 0 || seconds > 60) {
+        return -3;
+    }
+    return withEngine([&](mach_port_t svc, uint32_t* status) {
+        return roomcut::controlSuspendSpatial(svc, static_cast<uint32_t>(seconds), kTimeoutMs, status);
+    });
+}
+
 int roomcutClientPresetCount(void) {
     return (int)roomcut::builtinPresets().size();
 }
@@ -508,6 +544,40 @@ int roomcutClientFitCorrection(const double* freqHz, const double* db, int count
     }
     if (rmsBeforeDb != nullptr) *rmsBeforeDb = fit.rmsBeforeDb;
     if (rmsAfterDb != nullptr) *rmsAfterDb = fit.rmsAfterDb;
+    return (int)fit.bandsUsed;
+}
+
+int roomcutClientFitFilters(const RoomcutClientParamBand* filters, int count, double sampleRate,
+                            RoomcutClientParamBand* out,
+                            double* rmsErrorDb, double* overshootDb) {
+    if (filters == nullptr || out == nullptr || count <= 0 || !(sampleRate > 0.0)) return -1;
+    std::vector<roomcut::ParametricBand> given;
+    given.reserve((size_t)count);
+    for (int i = 0; i < count; ++i) {
+        const auto& f = filters[i];
+        given.push_back({true, (int)f.type, f.freqHz, f.gainDb, f.q});
+    }
+    // The ranges the editor itself allows.
+    roomcut::ParametricFitSettings settings;
+    settings.sampleRate = sampleRate;
+    settings.maxHz = 20000.0;
+    settings.maxBoostDb = 24.0;
+    settings.maxCutDb = 24.0;
+    settings.minQ = 0.1;
+    settings.maxQ = 12.0;
+    const auto fit = roomcut::reduceParametricBands(given, settings);
+    if (fit.gridPoints == 0) return -1;
+    for (size_t b = 0; b < ROOMCUT_CLIENT_PARAM_BANDS; ++b) {
+        const auto& band = fit.bands[b];
+        out[b] = {};
+        out[b].enabled = b < fit.bandsUsed ? 1u : 0u;
+        out[b].type = (uint32_t)band.type;
+        out[b].freqHz = band.freqHz;
+        out[b].gainDb = band.gainDb;
+        out[b].q = band.q;
+    }
+    if (rmsErrorDb != nullptr) *rmsErrorDb = fit.rmsErrorDb;
+    if (overshootDb != nullptr) *overshootDb = std::max(0.0, fit.peakAfterDb - fit.peakBeforeDb);
     return (int)fit.bandsUsed;
 }
 

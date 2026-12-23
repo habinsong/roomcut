@@ -8,6 +8,7 @@
 // API so the material actually refracts the ambient background beneath it;
 // Reduce Transparency falls back to an opaque token fill.
 //
+import AppKit
 import SwiftUI
 
 // MARK: - Design tokens (plan §13 Light / §14 Dark)
@@ -130,6 +131,56 @@ extension EnvironmentValues {
     var roomcutTabBarClearance: CGFloat {
         get { self[RoomcutTabBarClearanceKey.self] }
         set { self[RoomcutTabBarClearanceKey.self] = newValue }
+    }
+}
+
+// How to set a name that has to stay readable in full, such as an output
+// device's: on one line when it fits `maxWidth`, otherwise in smaller type on
+// two. One too long even for that takes a third line; it is never cut off.
+struct NameFit {
+    let pointSize: CGFloat
+    let weight: NSFont.Weight
+    let wrapWidth: CGFloat?     // nil: one line at the name's own width
+    var wraps: Bool { wrapWidth != nil }
+
+    init(_ name: String, maxWidth: CGFloat, pointSize: CGFloat = 12, weight: NSFont.Weight = .medium) {
+        func measure(_ size: CGFloat, width: CGFloat) -> CGSize {
+            (name as NSString).boundingRect(
+                with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                options: .usesLineFragmentOrigin,
+                attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).size
+        }
+        self.weight = weight
+        if measure(pointSize, width: .greatestFiniteMagnitude).width <= maxWidth {
+            self.pointSize = pointSize
+            wrapWidth = nil
+            return
+        }
+        // Two lines, in the largest of the smaller sizes that holds the name.
+        for smaller in [pointSize - 2, pointSize - 3] {
+            let wrapped = measure(smaller, width: maxWidth)
+            if wrapped.height < measure(smaller, width: .greatestFiniteMagnitude).height * 2.5 {
+                self.pointSize = smaller
+                wrapWidth = min(maxWidth, wrapped.width.rounded(.up) + 2)
+                return
+            }
+        }
+        self.pointSize = pointSize - 3
+        wrapWidth = maxWidth
+    }
+}
+
+struct FittedName: View {
+    let name: String
+    let fit: NameFit
+    var alignment: Alignment = .leading
+
+    var body: some View {
+        Text(name)
+            .font(Font(NSFont.systemFont(ofSize: fit.pointSize, weight: fit.weight) as CTFont))
+            .multilineTextAlignment(alignment == .trailing ? .trailing : .leading)
+            .frame(width: fit.wrapWidth, alignment: alignment)
+            .fixedSize(horizontal: !fit.wraps, vertical: true)
     }
 }
 

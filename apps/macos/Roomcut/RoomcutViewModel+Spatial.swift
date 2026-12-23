@@ -358,6 +358,7 @@ extension RoomcutViewModel {
     public static let parametricFreqRange = 20.0...20000.0
     public static let parametricGainRange = -24.0...24.0
     public static let parametricQRange = 0.1...12.0
+    public static let preampRange = -24.0...12.0
 
     // Replace one band wholesale (the editor builds the updated band, validates
 }

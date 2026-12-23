@@ -43,6 +43,7 @@ public:
             chains_[i].prepare(fs, channels);
             chains_[i].setParams(i == 0 ? settings.current : settings.reference);
             chains_[i].setBypass(bypassed_);
+            chains_[i].setSpatialSuspended(spatialSuspended_);
             chains_[i].reset();
         }
         selection_.prepare(fs, 0, 15);
@@ -87,6 +88,13 @@ public:
     // Both chains, so an A/B swap mid-burst keeps the same burst.
     void startChannelProbe(int channel, double seconds, double levelDb) {
         for (auto& chain : chains_) chain.startChannelProbe(channel, seconds, levelDb);
+    }
+
+    // Both chains: see DSPChain::setSpatialSuspended.
+    void setSpatialSuspended(bool suspended) {
+        if (spatialSuspended_ == suspended) return;
+        spatialSuspended_ = suspended;
+        for (auto& chain : chains_) chain.setSpatialSuspended(suspended);
     }
 
     void setBypass(bool bypassed) {
@@ -140,6 +148,7 @@ private:
     ComparisonSettings settings_;
     std::size_t channels_ = 2, current_ = 0;
     bool bypassed_ = false;
+    bool spatialSuspended_ = false;
     double headYawDeg_ = 0.0;
     bool headActive_ = false;
 };

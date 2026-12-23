@@ -130,7 +130,50 @@ static void test_the_result_is_repeatable_and_valid() {
     std::printf("  four bands incl. a shelf: %zu bands, rms %.2f -> %.3f dB\n", a.bandsUsed, a.rmsBeforeDb, a.rmsAfterDb);
 }
 
+// An imported equalizer with more filters than the bank has (AutoEq writes ten).
+static void test_an_imported_equalizer_is_reduced_to_the_bank() {
+    const std::vector<ParametricBand> given = {
+        {true, 1, 105.0, 6.3, 0.7},   {true, 0, 220.0, -2.0, 0.5},  {true, 0, 850.0, 1.5, 1.5},
+        {true, 0, 1900.0, -1.8, 2.0}, {true, 0, 3200.0, -3.5, 3.0}, {true, 0, 5200.0, 4.0, 4.0},
+        {true, 0, 6800.0, -2.5, 5.0}, {true, 0, 8700.0, 1.2, 3.0},  {true, 0, 12000.0, -1.0, 2.0},
+        {true, 2, 10000.0, 2.5, 0.7}};
+    ParametricFitSettings settings;
+    settings.maxHz = 20000.0;
+    settings.maxBoostDb = 24.0;
+    settings.maxCutDb = 24.0;
+    settings.minQ = 0.1;
+    settings.maxQ = 12.0;
+    const auto started = std::chrono::steady_clock::now();
+    const auto reduced = reduceParametricBands(given, settings);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    double worst = 0.0, unfit = 0.0;
+    for (double f = 20.0; f <= 20000.0; f *= std::pow(2.0, 1.0 / 24.0)) {
+        double want = 0.0, got = 0.0, first = 0.0;
+        for (const auto& band : given) want += parametric_fit::bandDb(band, f, kFs);
+        for (std::size_t b = 0; b < reduced.bandsUsed; ++b) got += parametric_fit::bandDb(reduced.bands[b], f, kFs);
+        for (std::size_t b = 0; b < 6; ++b) first += parametric_fit::bandDb(given[b], f, kFs);
+        worst = std::max(worst, std::fabs(want - got));
+        unfit = std::max(unfit, std::fabs(want - first));
+    }
+    std::printf("  ten filters in six bands: rms %.3f dB, worst %.2f dB (first six alone %.2f dB), %.0f ms\n",
+                reduced.rmsErrorDb, worst, unfit, ms);
+    CHECK(reduced.bandsUsed == 6, "the bank is filled");
+    CHECK(reduced.rmsErrorDb < 0.5 && worst < 1.5 && worst < unfit,
+          "six refitted bands stay within 0.5 dB RMS of the ten, and beat keeping the first six");
+    CHECK(reduced.bands[0].type == 1, "the low shelf is still a low shelf");
+    ChainParams params;
+    for (std::size_t i = 0; i < reduced.bandsUsed; ++i) params.parametric[i] = reduced.bands[i];
+    CHECK(PresetValidator::validate(params).ok, "every band is inside the preset validator's bounds");
+
+    const std::vector<ParametricBand> few(given.begin(), given.begin() + 3);
+    const auto same = reduceParametricBands(few, settings);
+    CHECK(same.bandsUsed == 3 && same.rmsErrorDb < 1e-9, "what already fits is returned as given");
+    for (std::size_t b = 0; b < same.bandsUsed; ++b) CHECK(same.bands[b] == few[b], "unchanged");
+    CHECK(reduceParametricBands({}, settings).bandsUsed == 0, "nothing in, nothing out");
+}
+
 int main() {
+    test_an_imported_equalizer_is_reduced_to_the_bank();
     test_known_bands_are_recovered();
     test_a_flat_measurement_needs_nothing();
     test_boosts_stay_inside_the_limit();

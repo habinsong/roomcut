@@ -79,7 +79,7 @@ extension SettingsTab {
                             .foregroundStyle(isSelected ? RoomcutTokens.textPrimary(scheme)
                                              : RoomcutTokens.textSecondary(scheme))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 7)
                             .background {
                                 if isSelected { Capsule().fill(RoomcutTokens.blue(scheme).opacity(0.22)) }
                             }
@@ -92,7 +92,7 @@ extension SettingsTab {
         }
         .glassEffect(.regular, in: Capsule())
         .clipShape(Capsule())          // trim the glass drop shadow — sit flat on the card
-        .padding(.horizontal, 12).padding(.vertical, 6)
+        .padding(.horizontal, 12).padding(.vertical, 3)
     }
 
     // Native menu row: a checkmark on the current selection (like a system pull-down).

@@ -64,6 +64,10 @@ kern_return_t controlSetParams(mach_port_t servicePort,
                                const RoomcutParamDynamics* dynamics,
                                uint32_t timeoutMs, uint32_t* outStatus);
 
+// Leave the Space effects out of the render for `seconds` (0..60; 0 ends it).
+kern_return_t controlSuspendSpatial(mach_port_t servicePort, uint32_t seconds,
+                                    uint32_t timeoutMs, uint32_t* outStatus);
+
 // Push the listener's current head orientation (degrees, + = turned right).
 // `active` false tells the engine the tracker stopped delivering.
 kern_return_t controlSetHeadPose(mach_port_t servicePort, double yawDeg, bool active,

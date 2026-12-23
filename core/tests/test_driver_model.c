@@ -7,6 +7,7 @@
 #include "RoomcutDriver.h"
 #include "RoomcutTransport.h"
 #include "roomcut_volume.h"
+#include "roomcut_app_volume.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -185,6 +186,59 @@ static void testClock(void)
     CHECK((*gDriver)->StopIO(gDriver, kObjectID_Device, 1) == 0, "stop");
 }
 
+/* Per-app volume through the interface coreaudiod calls: a client is added,
+ * its gain is set as the custom property, and its output is scaled before the
+ * mix. */
+static void testAppVolume(void)
+{
+    const AudioServerPlugInClientInfo client = { 7, 1234, true, CFSTR("com.example.player") };
+    CHECK((*gDriver)->AddDeviceClient(gDriver, kObjectID_Device, &client) == 0, "add a client");
+
+    AudioServerPlugInCustomPropertyInfo info[2];
+    UInt32 used = 0;
+    CHECK(get(kObjectID_Device, kAudioObjectPropertyCustomPropertyInfoList, sizeof(info), &used, info) == 0
+              && used == sizeof(info) && info[0].mSelector == ROOMCUT_PROPERTY_APP_LIST
+              && info[1].mSelector == ROOMCUT_PROPERTY_APP_GAINS
+              && info[1].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
+          "both custom properties are declared");
+
+    CFPropertyListRef list = NULL;
+    CHECK(get(kObjectID_Device, ROOMCUT_PROPERTY_APP_LIST, sizeof(list), &used, &list) == 0 && list != NULL
+              && CFArrayGetCount((CFArrayRef)list) == 1, "the client is listed");
+    if (list != NULL) CFRelease(list);
+
+    const AudioObjectPropertyAddress gainsAddress = { ROOMCUT_PROPERTY_APP_GAINS, kAudioObjectPropertyScopeGlobal,
+                                                      kAudioObjectPropertyElementMain };
+    Boolean settable = false;
+    CHECK((*gDriver)->IsPropertySettable(gDriver, kObjectID_Device, 0, &gainsAddress, &settable) == 0 && settable,
+          "the gains can be set");
+    const float half = 0.5f;
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberFloatType, &half);
+    const void* keys[1] = { CFSTR("com.example.player") };
+    const void* values[1] = { number };
+    CFDictionaryRef gains = CFDictionaryCreate(NULL, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    const CFPropertyListRef payload = gains;
+    CHECK((*gDriver)->SetPropertyData(gDriver, kObjectID_Device, 0, &gainsAddress, 0, NULL,
+                                      sizeof(payload), &payload) == 0, "set a gain");
+    CFRelease(gains);
+    CFRelease(number);
+
+    Boolean willDo = false, inPlace = false;
+    CHECK((*gDriver)->WillDoIOOperation(gDriver, kObjectID_Device, 7, kAudioServerPlugInIOOperationProcessOutput,
+                                        &willDo, &inPlace) == 0 && willDo && inPlace, "per-client processing");
+    CHECK((*gDriver)->StartIO(gDriver, kObjectID_Device, 7) == 0, "start");
+    float block[64 * 2];
+    for (int i = 0; i < 128; ++i) block[i] = 0.8f;
+    AudioServerPlugInIOCycleInfo cycle;
+    memset(&cycle, 0, sizeof(cycle));
+    CHECK((*gDriver)->DoIOOperation(gDriver, kObjectID_Device, kObjectID_Stream_Output, 7,
+                                    kAudioServerPlugInIOOperationProcessOutput, 64, &cycle, block, NULL) == 0, "process");
+    CHECK(fabsf(block[0] - 0.4f) < 1e-6f && fabsf(block[127] - 0.4f) < 1e-6f, "scaled by the app's gain");
+    CHECK((*gDriver)->StopIO(gDriver, kObjectID_Device, 7) == 0, "stop");
+    CHECK((*gDriver)->RemoveDeviceClient(gDriver, kObjectID_Device, &client) == 0, "remove");
+}
+
 int main(void)
 {
     gDriver = (AudioServerPlugInDriverRef)Roomcut_Create(NULL, kAudioServerPlugInTypeUUID);
@@ -194,6 +248,7 @@ int main(void)
     testVolumeCurve();
     testLatencyReports();
     testClock();
+    testAppVolume();
     if (failures) {
         fprintf(stderr, "driver_model test: %d FAILURE(S)\n", failures);
         return 1;

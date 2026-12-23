@@ -44,6 +44,7 @@ enum {
 #define ROOMCUT_CLIENT_CAP_HEAD_TRACKING  0x00000100u
 #define ROOMCUT_CLIENT_CAP_UPMIX          0x00000200u
 #define ROOMCUT_CLIENT_CAP_BED_RENDERER   0x00000400u
+#define ROOMCUT_CLIENT_CAP_SUSPEND_SPATIAL 0x00000800u
 #define ROOMCUT_CLIENT_ANALYSIS_SPECTRUM_BINS 24
 
 /* One parametric-EQ band (mirrors RoomcutParamBand on the wire). `type` indexes
@@ -193,6 +194,23 @@ int roomcutClientSetKeepDefault(int on);
  * policy). Routed to the engine over the Mach control plane. */
 int roomcutClientSetOutputDevice(const char* uid);
 
+/* Per-app volume. These talk to the Roomcut Output device itself, not the
+ * engine. Negative results: -1 = no Roomcut device, -3 = bad argument,
+ * -4 = the installed driver predates it, -5 = CoreAudio refused. */
+#define ROOMCUT_CLIENT_BUNDLE_ID_MAX 256
+typedef struct {
+    int32_t pid;
+    int32_t playing;                             /* 1 while it is doing IO */
+    char    bundleID[ROOMCUT_CLIENT_BUNDLE_ID_MAX]; /* "" without one */
+} RoomcutClientAudioApp;
+/* Fills up to `cap` entries with the apps using Roomcut Output; returns how
+ * many were written. */
+int roomcutClientAudioApps(RoomcutClientAudioApp* out, int cap);
+/* Mix each listed app at its volume (0..1 on the system's volume curve); every
+ * other app plays at full. Replaces the previous list; kept until coreaudiod
+ * restarts. */
+int roomcutClientSetAppVolumes(const char* const* bundleIDs, const float* volumes, int count);
+
 /* Enumerate the real output devices the user can pick (Roomcut's own virtual
  * device excluded; output-capable only). Resolved in-process via CoreAudio. */
 int roomcutClientOutputDeviceCount(void);
@@ -288,6 +306,10 @@ int roomcutClientSetParams(double preampDb,
  * Cheap enough to call at the tracker's own rate (AirPods deliver ~50 Hz). */
 int roomcutClientSetHeadPose(double yawDeg, int active);
 
+/* Render without the Space effects for `seconds` (0..60, 0 = now render them
+ * again); the stored parameters are untouched. Needs CAP_SUSPEND_SPATIAL. */
+int roomcutClientSuspendSpatial(int seconds);
+
 /* Parametric bands that flatten a measured response: `count` points of
  * frequency (Hz) and level (dB), bands judged at `sampleRate`. Computed in this
  * process (no engine connection) and it allocates, so not on a realtime thread.
@@ -298,6 +320,19 @@ int roomcutClientSetHeadPose(double yawDeg, int active);
 int roomcutClientFitCorrection(const double* freqHz, const double* db, int count, double sampleRate,
                                RoomcutClientParamBand* out,
                                double* rmsBeforeDb, double* rmsAfterDb);
+
+/* An imported equalizer's `count` filters in the parametric bank. Up to
+ * ROOMCUT_CLIENT_PARAM_BANDS they are returned as given; more are reduced to
+ * that many, judged at `sampleRate` (ParametricFit.hpp). `type`, `freqHz`,
+ * `gainDb` and `q` are read from `filters`; enabled is ignored. Fills all
+ * entries of `out` and returns how many are in use; -1 for a null pointer, no
+ * filters or a sample rate that is not positive. rmsErrorDb is what separates
+ * the two curves; overshootDb is how much higher the bands boost than the
+ * filters did (the headroom a preamp has to give back). Both may be NULL.
+ * No engine connection; allocates, so not on a realtime thread. */
+int roomcutClientFitFilters(const RoomcutClientParamBand* filters, int count, double sampleRate,
+                            RoomcutClientParamBand* out,
+                            double* rmsErrorDb, double* overshootDb);
 
 /* Builtin preset enumeration (no engine connection needed). */
 int roomcutClientPresetCount(void);

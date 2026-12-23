@@ -1,4 +1,5 @@
 #include "ClientDeviceFixture.hpp"
+#include "roomcut_volume.h"
 
 static void readbackResults() {
     reset();
@@ -130,12 +131,42 @@ static void balanceResults() {
           "known unselected state retains the virtual balance route");
 }
 
+void appVolumeResults() {
+    reset();
+    RoomcutClientAudioApp apps[8]{};
+    CHECK(roomcutClientAudioApps(apps, 8) == 2, "the driver's list, malformed entries skipped");
+    CHECK(apps[0].pid == 501 && apps[0].playing == 1
+              && std::strcmp(apps[0].bundleID, "com.example.music") == 0, "a playing app");
+    CHECK(apps[1].pid == 502 && apps[1].playing == 0, "an idle app");
+    CHECK(roomcutClientAudioApps(apps, 1) == 1, "no more than asked for");
+    CHECK(roomcutClientAudioApps(nullptr, 8) == -3, "nowhere to write");
+
+    const char* bundles[] = {"com.example.music", "com.example.call"};
+    const float volumes[] = {0.25f, 1.0f};
+    CHECK(roomcutClientSetAppVolumes(bundles, volumes, 2) == 0 && appGains.size() == 2, "set two apps");
+    CHECK(std::fabs(appGains["com.example.music"] - roomcut_volume_gain(0.25f)) < 1e-7f
+              && std::fabs(20 * std::log10(appGains["com.example.music"]) + 32) < 1e-3
+              && appGains["com.example.call"] == 1.0f,
+          "a slider position becomes a gain on the system's volume curve");
+    CHECK(roomcutClientSetAppVolumes(nullptr, nullptr, 0) == 0 && appGains.empty(), "everything back to full");
+    const float broken[] = {std::numeric_limits<float>::quiet_NaN(), 1.0f};
+    CHECK(roomcutClientSetAppVolumes(bundles, broken, 2) == -3, "not a number");
+
+    appProperties = false;
+    CHECK(roomcutClientAudioApps(apps, 8) == -4 && roomcutClientSetAppVolumes(bundles, volumes, 2) == -4,
+          "a driver without per-app volume");
+    virtualDevice.present = false;
+    CHECK(roomcutClientAudioApps(apps, 8) == -1 && roomcutClientSetAppVolumes(bundles, volumes, 2) == -1,
+          "no Roomcut device");
+}
+
 int main() {
     Service service;
     readbackResults();
     defaultOutputResults();
     formatResults();
     balanceResults();
+    appVolumeResults();
     if (!failures) std::puts("all client device command tests passed (real C/Mach, fake HAL/service lookup)");
     return failures ? 1 : 0;
 }

@@ -26,8 +26,33 @@ struct MenuContent: View {
     @State private var scrubFraction: Double?
 
     var body: some View {
-        nowPlayingCard
-            .frame(width: 340)
+        VStack(spacing: 0) {
+            nowPlayingCard
+            if let update = model.availableUpdate { updateNotice(update) }
+        }
+        .frame(width: 340)
+    }
+
+    // Only while a newer release is known.
+    private func updateNotice(_ update: ReleaseInfo) -> some View {
+        Button {
+            NSWorkspace.shared.open(update.page)
+            onDismiss()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill")
+                Text(L("Roomcut \(update.version) 나옴 — 열기", "Roomcut \(update.version) is out — open",
+                       "Roomcut \(update.version) が公開 — 開く", "Roomcut \(update.version) disponible — ouvrir",
+                       "Roomcut \(update.version) ist da — öffnen"))
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 8)
     }
 
     // MARK: - Now Playing card (top)

@@ -38,6 +38,7 @@
 #define ROOMCUT_CAP_HEAD_TRACKING  0x00000100u /* SET_HEAD_POSE + head-tracked render */
 #define ROOMCUT_CAP_UPMIX          0x00000200u /* surroundType/center+surroundDepth on the wire */
 #define ROOMCUT_CAP_BED_RENDERER   0x00000400u /* bedRenderer on the wire + bed renderer status */
+#define ROOMCUT_CAP_SUSPEND_SPATIAL 0x00000800u /* SUSPEND_SPATIAL */
 
 /* Driver → engine: request the handoff. Sent to the engine's service port;
  * header.msgh_local_port carries a reply send-once right. */
@@ -284,6 +285,15 @@ typedef struct {
      * sender leaves it 0, which is the default — the system renderer. */
     double            bedRenderer;    /* 0 = system (AUSpatialMixer) where attached, 1 = built-in */
 } RoomcutSetParamsRequest;
+
+/* Render without the Space effects for the next `seconds` (0 = render them
+ * again now), without changing the stored parameters. A lease rather than a
+ * switch, so a sender that dies cannot leave them off. */
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t          msgType;   /* ROOMCUT_MSG_SUSPEND_SPATIAL */
+    uint32_t          seconds;   /* 0..60 */
+} RoomcutSuspendSpatialRequest;
 
 /* Live head orientation from the listener's headphones. Unlike every other
  * SET_*, this is not a preset value: it arrives tens of times a second and is
@@ -535,6 +545,7 @@ typedef union {
     RoomcutSetParamsRequest setParams;
     RoomcutSetHeadPoseRequest setHeadPose;
     RoomcutProbeChannelRequest probeChannel;
+    RoomcutSuspendSpatialRequest suspendSpatial;
     RoomcutStateRequest     stateRequest;
     RoomcutGetParamsRequest getParams;
     RoomcutAnalysisRequest  analysisRequest;

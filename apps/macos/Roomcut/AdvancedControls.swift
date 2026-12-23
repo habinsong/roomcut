@@ -109,7 +109,7 @@ struct AdvancedControls: View {
         VStack(alignment: .leading, spacing: 14) {
             limiterRow
             gainSlider(title: L("Preamp", "Preamp", "プリアンプ", "Préampli", "Vorverstärker"),
-                       value: $model.preampDb, range: -24...12)
+                       value: $model.preampDb, range: RoomcutViewModel.preampRange)
             gainSlider(title: L("Output", "Output", "出力", "Sortie", "Ausgabe"),
                        value: $model.outputGainDb, range: -24...12)
             if model.dynamicsAvailable {

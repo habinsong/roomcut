@@ -54,6 +54,7 @@ public:
     void setComparison(const ComparisonSettings& settings) { dsp_.setComparison(settings); }
     ComparisonMetrics comparisonMetrics() const { return dsp_.metrics(); }
     void setBypass(bool bypass) { dsp_.setBypass(bypass); }
+    void setSpatialSuspended(bool suspended) { dsp_.setSpatialSuspended(suspended); }
     // Head orientation from the listener's headphones; see DSPChain::setHeadPose.
     void setHeadPose(double yawDegrees, bool active) { dsp_.setHeadPose(yawDegrees, active); }
     // Listening tests: see SurroundStage::startProbe.

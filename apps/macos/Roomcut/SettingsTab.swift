@@ -21,6 +21,7 @@ struct SettingsTab: View {
     @State var presetTransferNote: String?
     @State var maintenanceBusy = false
     @State var driverReinstalled = false
+    @State var showsShortcuts = false
     let lyricsCachePath = "~/Library/Caches/com.habinsong.roomcut/lyrics.json"
 
     var enabledBinding: Binding<Bool> {
@@ -38,7 +39,7 @@ struct SettingsTab: View {
         // whole list — including Quit — fits above the tab bar. Appearance, output
         // and behaviour share ONE card; full-width rules mark the group breaks that
         // used to be separate titled sections.
-        RoomcutTabScreen(spacing: 10, bottomPadding: 80) {
+        RoomcutTabScreen(spacing: 8, bottomPadding: 80) {
             RoomcutSection("") {
                 appearanceGroup
                 groupRule
@@ -93,7 +94,7 @@ struct SettingsTab: View {
 
             maintenanceCard
         }
-        .environment(\.roomcutRowVPadding, 8)
+        .environment(\.roomcutRowVPadding, 5)
     }
 
     // The merged card's three groups live in their own properties: each stays
@@ -120,7 +121,8 @@ struct SettingsTab: View {
         Group {
             RoomcutRow(L("출력 장치", "Output Device", "出力デバイス", "Périphérique de sortie", "Ausgabegerät"),
                        systemImage: "hifispeaker") {
-                glassMenu(title: selectedDeviceName, maxTitleWidth: 184,
+                // Narrow enough that the row's own label does not break inside a word.
+                glassMenu(title: selectedDeviceName, maxTitleWidth: 150,
                           disabled: !model.status.reachable) {
                     ForEach(model.outputDevices) { device in
                         Button { model.selectDevice(device.uid) } label: {
@@ -209,7 +211,76 @@ struct SettingsTab: View {
                                label: L("로그인 시 자동 실행", "Launch at Login", "ログイン時に起動",
                                         "Lancer à la connexion", "Beim Anmelden starten"))
             }
+            callRow
+            RoomcutRow(L("전역 단축키", "Global Shortcuts", "グローバルショートカット",
+                         "Raccourcis globaux", "Globale Kurzbefehle"), systemImage: "keyboard") {
+                HStack(spacing: 8) {
+                    glassActionButton(systemImage: "ellipsis",
+                                      accessibilityLabel: L("단축키 설정", "Shortcut Settings", "ショートカット設定",
+                                                            "Réglages des raccourcis", "Kurzbefehle einstellen"),
+                                      disabled: false) { showsShortcuts = true }
+                        .popover(isPresented: $showsShortcuts, arrowEdge: .bottom) {
+                            ShortcutsPopover(model: model)
+                        }
+                    settingsSwitch(Binding(get: { model.hotkeysEnabled },
+                                           set: { model.setHotkeysEnabled($0) }),
+                                   label: L("전역 단축키", "Global Shortcuts", "グローバルショートカット",
+                                            "Raccourcis globaux", "Globale Kurzbefehle"))
+                }
+            }
+            RoomcutRow(L("새 버전 확인", "Check for Updates", "新しいバージョンを確認",
+                         "Rechercher les mises à jour", "Nach Updates suchen"),
+                       systemImage: "arrow.down.circle") {
+                HStack(spacing: 8) {
+                    if let update = model.availableUpdate {
+                        Button { NSWorkspace.shared.open(update.page) } label: {
+                            Text(update.version.description)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(RoomcutTokens.blue(scheme))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(.quaternary))
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("릴리스 페이지 열기", "Open the release page", "リリースページを開く",
+                                "Ouvrir la page de la version", "Release-Seite öffnen"))
+                    }
+                    settingsSwitch(Binding(get: { model.updateCheckEnabled },
+                                           set: { setUpdateCheck($0) }),
+                                   label: L("새 버전 확인", "Check for Updates", "新しいバージョンを確認",
+                                            "Rechercher les mises à jour", "Nach Updates suchen"))
+                }
+            }
         }
+    }
+
+    // Leaves the Space effects out while a call is on; EQ stays as it is.
+    private var callRow: some View {
+        let title = L("통화 중 공간 효과 끄기", "Space Off in Calls", "通話中は空間効果オフ",
+                      "Espace coupé en appel", "Raumklang bei Anrufen aus")
+        let supported = !model.status.reachable || model.status.supportsSpatialSuspension
+        return RoomcutRow(title, systemImage: "phone") {
+            HStack(spacing: 8) {
+                if model.callActive {
+                    Text(L("통화 중", "In a call", "通話中", "En appel", "Im Gespräch"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RoomcutTokens.blue(scheme))
+                }
+                settingsSwitch(Binding(get: { model.suspendsSpaceInCalls },
+                                       set: { model.setSuspendsSpaceInCalls($0) }),
+                               label: title)
+                    .disabled(!supported)
+            }
+        }
+        .help(supported ? "" : L("엔진을 다시 설치하면 쓸 수 있습니다", "Reinstall the engine to use this",
+                                 "エンジンを再インストールすると使えます", "Réinstallez le moteur pour l'utiliser",
+                                 "Dafür die Engine neu installieren"))
+    }
+
+    private func setUpdateCheck(_ on: Bool) {
+        model.setUpdateCheckEnabled(on)
+        guard on, let version = UpdateCheck.runningVersion else { return }
+        Task { await model.checkForUpdate(appVersion: version, force: true) }
     }
 
     // A group break inside the merged card: full width, unlike RoomcutDivider's
@@ -231,23 +302,21 @@ struct SettingsTab: View {
                                         maxTitleWidth: CGFloat? = nil,
                                         disabled: Bool,
                                         @ViewBuilder items: () -> Items) -> some View {
-        Menu {
+        // With a width to keep to, a long title goes onto two lines.
+        let fit = NameFit(title, maxWidth: maxTitleWidth ?? .greatestFiniteMagnitude, weight: .semibold)
+        return Menu {
             items()
         } label: {
             HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                FittedName(name: title, fit: fit)
                     .foregroundStyle(disabled ? RoomcutTokens.textTertiary(scheme)
                                      : RoomcutTokens.textPrimary(scheme))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: maxTitleWidth)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(RoomcutTokens.textTertiary(scheme))
             }
             .padding(.horizontal, 11)
-            .padding(.vertical, 7)
+            .padding(.vertical, fit.wraps ? 3 : 7)
             .contentShape(Capsule())
         }
         .menuStyle(.button)

@@ -71,6 +71,7 @@ int usage(const char* argv0) {
         "[<surroundType> <centerWidth> <surroundDepth> [<bedRenderer 0=system 1=builtin>]]]]] | "
         "peq <type> <freqHz> <gainDb> <q> | "
         "headpose <yawDeg> [on|off] | "
+        "suspend-spatial <seconds 0..60> | "
         "probe <C|L|R|Ls|Rs|Lb|Rb|stop> [seconds=0.5] [levelDb=-20] | "
         "device <uid|auto> | "
         "bypass on|off | keepdefault on|off | health\n",
@@ -428,6 +429,19 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "roomcutctl: head pose failed (%d)\n", kr);
         } else {
             std::printf("head pose -> yaw %.1f deg, %s\n", yaw, active ? "active" : "inactive");
+            rc = 0;
+        }
+    } else if (std::strcmp(cmd, "suspend-spatial") == 0 && argc == 3) {
+        // suspend-spatial <seconds> — what the app sends during a call; 0 ends it.
+        const unsigned long seconds = std::strtoul(argv[2], nullptr, 10);
+        uint32_t status = 1;
+        const kern_return_t kr = seconds <= 60
+            ? controlSuspendSpatial(service, static_cast<uint32_t>(seconds), kTimeoutMs, &status)
+            : KERN_INVALID_ARGUMENT;
+        if (kr != KERN_SUCCESS || status != 0) {
+            std::fprintf(stderr, "roomcutctl: suspend-spatial failed (%d)\n", kr);
+        } else {
+            std::printf("space effects -> %s\n", seconds != 0 ? "suspended" : "resumed");
             rc = 0;
         }
     } else if (std::strcmp(cmd, "probe") == 0 && argc >= 3 && argc <= 5) {

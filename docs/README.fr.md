@@ -34,6 +34,10 @@ Roomcut est une application macOS native qui contrôle et calibre l'ensemble du 
 - **Room Tune** : Mesure les résonances acoustiques de la pièce via le micro de l'iPhone (Continuité) et génère des préréglages d'atténuation précis.
 - **25 préréglages intégrés** : Profils optimisés pour haut-parleurs, casques et AirPods, avec import/export de fichiers JSON personnalisés.
 - **Now Playing & Inspect** : Contrôles de lecture dans la barre des menus, paroles synchronisées via [LRCLIB](https://lrclib.net) et télémétrie audio en direct (Crête, RMS, corrélation, latence).
+- **Volume par app** : Baissez ou coupez une app sans toucher aux autres.
+- **Import d'égaliseur** : Chargez un fichier de mesure ou un égaliseur paramétrique AutoEq / Equalizer APO, ajusté aux six bandes.
+- **Appels** : Les effets d'espace se coupent pendant qu'un appel utilise le micro. Activé par défaut ; l'égaliseur reste.
+- **Raccourcis et liens** : Raccourcis globaux (activés par défaut) et liens `roomcut://` pour le bypass, les préréglages et la sortie. Par exemple `open roomcut://bypass/toggle` ou `open "roomcut://preset?name=Flat"`.
 - **Multilingue** : Français, English, 한국어, 日本語, Deutsch.
 
 ## Installation
@@ -63,9 +67,9 @@ sudo bash scripts/install-driver.sh
 
 - **Configuration requise** : Mac Apple Silicon sous macOS 26 (Tahoe) ou supérieur.
 - **Format audio** : Stéréo 2 canaux uniquement (les flux multicanaux sont automatiquement mixés par macOS).
-- **Traitement global** : S'applique à l'ensemble du système ; le filtrage application par application n'est pas pris en charge.
+- **Traitement global** : L'égaliseur et les effets s'appliquent à l'ensemble du système. Par application, seuls le volume et la sourdine se règlent.
 - **Démon d'arrière-plan** : Le moteur DSP fonctionne comme un démon système (`RoomcutAudioEngine`), assurant la continuité audio même lorsque la fenêtre est fermée.
-- **Confidentialité** : Aucun signal audio ne quitte votre Mac. Les accès réseau sont strictement limités à la récupération des paroles (LRCLIB), désactivable dans les réglages.
+- **Confidentialité** : Aucun signal audio ne quitte votre Mac. Le réseau sert à récupérer les paroles (LRCLIB) et à vérifier une fois par jour sur GitHub s'il existe une nouvelle version ; les deux se désactivent dans les réglages.
 
 ## Désinstallation
 

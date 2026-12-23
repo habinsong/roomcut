@@ -3,7 +3,7 @@ import SwiftUI
 import RoomcutCore
 import RoomcutPresentationCore
 
-// The top bar — output device picker and the engine ON switch.
+// The top bar — output device picker, per-app volume and the engine ON switch.
 // MARK: - TopBar (device selector + ON toggle)
 
 struct TopBar: View {
@@ -13,6 +13,7 @@ struct TopBar: View {
     var darkBackdrop: Bool = false
     var brightBackdrop: Bool = false
     @Environment(\.colorScheme) private var scheme
+    @State private var showsAppVolumes = false
     private let chromeControlLift: CGFloat = 10
 
     private var ink: Color {
@@ -46,15 +47,15 @@ struct TopBar: View {
                     }
                 }
             } label: {
+                // The width leaves the buttons on the right their room.
+                let fit = NameFit(deviceName, maxWidth: 160)
                 HStack(spacing: 6) {
                     Image(systemName: "hifispeaker").font(.system(size: 11, weight: .medium))
-                    Text(deviceName)
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1).truncationMode(.tail)
+                    FittedName(name: deviceName, fit: fit)
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
                 }
                 .foregroundStyle(ink)
-                .padding(.horizontal, 11).padding(.vertical, 6)
+                .padding(.horizontal, 11).padding(.vertical, fit.wraps ? 3 : 6)
             }
             .menuStyle(.button)
             .buttonStyle(PressGlassButtonStyle())
@@ -68,6 +69,24 @@ struct TopBar: View {
             WindowDragHandle()
                 .frame(maxWidth: .infinity)
                 .frame(height: 32)
+
+            // Each app's own volume: an app tile with a speaker in it.
+            Button { showsAppVolumes = true } label: {
+                ZStack {
+                    Image(systemName: "app").font(.system(size: 18, weight: .medium))
+                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 7, weight: .bold))
+                }
+                .foregroundStyle(ink)
+                .frame(width: 22, height: 18)
+                .padding(.horizontal, 7).padding(.vertical, 4)
+            }
+            .buttonStyle(PressGlassButtonStyle())
+            .focusable(false)
+            .popover(isPresented: $showsAppVolumes, arrowEdge: .bottom) { AppVolumePopover(model: model) }
+            .help(L("앱별 음량", "App Volumes", "アプリごとの音量", "Volume par app", "Lautstärke pro App"))
+            .accessibilityLabel(L("앱별 음량", "App Volumes", "アプリごとの音量", "Volume par app",
+                                  "Lautstärke pro App"))
+            .offset(y: -chromeControlLift)
 
             // ON / OFF — master switch (routes the system default in/out of
             // Roomcut). Background only while pressed.
@@ -83,6 +102,7 @@ struct TopBar: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
             }
             .buttonStyle(PressGlassButtonStyle())
+            .fixedSize()
             .focusable(false)
             .disabled(!model.status.reachable)
             .accessibilityLabel(L("Roomcut 전원", "Roomcut power", "Roomcut 電源", "Alimentation Roomcut", "Roomcut ein/aus"))

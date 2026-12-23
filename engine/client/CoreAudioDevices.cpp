@@ -1,4 +1,6 @@
 #include "CoreAudioDevices.hpp"
+
+#include "roomcut_app_volume.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <algorithm>
 #include <cmath>
@@ -442,6 +444,57 @@ int setFormat(AudioDeviceID device, double sampleRate, unsigned bitDepth) {
         if (AudioObjectSetPropertyData(roomcutDev, &srAddr, 0, nullptr, sizeof(sr), &sr) != noErr) return -5;
     }
     return 0;
+}
+
+int audioApps(std::vector<AudioApp>& out) {
+    out.clear();
+    const AudioDeviceID device = roomcutOutput();
+    if (device == kAudioObjectUnknown) return -1;
+    AudioObjectPropertyAddress address{ROOMCUT_PROPERTY_APP_LIST, kAudioObjectPropertyScopeGlobal,
+                                       kAudioObjectPropertyElementMain};
+    if (!AudioObjectHasProperty(device, &address)) return -4;
+    CFPropertyListRef list = nullptr;
+    UInt32 size = sizeof(list);
+    if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &list) != noErr || list == nullptr) return -5;
+    if (CFGetTypeID(list) != CFArrayGetTypeID()) {
+        CFRelease(list);
+        return -5;
+    }
+    const CFArrayRef entries = static_cast<CFArrayRef>(list);
+    for (CFIndex i = 0; i < CFArrayGetCount(entries); ++i) {
+        const auto entry = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(entries, i));
+        if (CFGetTypeID(entry) != CFDictionaryGetTypeID()) continue;
+        const auto pid = static_cast<CFNumberRef>(CFDictionaryGetValue(entry, CFSTR(ROOMCUT_APP_KEY_PID)));
+        const auto bundle = static_cast<CFStringRef>(CFDictionaryGetValue(entry, CFSTR(ROOMCUT_APP_KEY_BUNDLE)));
+        const void* playing = CFDictionaryGetValue(entry, CFSTR(ROOMCUT_APP_KEY_PLAYING));
+        int number = 0;
+        if (pid == nullptr || bundle == nullptr || !CFNumberGetValue(pid, kCFNumberIntType, &number)) continue;
+        out.push_back({number, cfToStd(bundle), playing == kCFBooleanTrue});
+    }
+    CFRelease(list);
+    return 0;
+}
+
+int setAppGains(const std::vector<std::pair<std::string, float>>& gains) {
+    const AudioDeviceID device = roomcutOutput();
+    if (device == kAudioObjectUnknown) return -1;
+    AudioObjectPropertyAddress address{ROOMCUT_PROPERTY_APP_GAINS, kAudioObjectPropertyScopeGlobal,
+                                       kAudioObjectPropertyElementMain};
+    if (!AudioObjectHasProperty(device, &address)) return -4;
+    CFMutableDictionaryRef map = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    for (const auto& [bundle, gain] : gains) {
+        CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, bundle.c_str(), kCFStringEncodingUTF8);
+        if (key == nullptr) continue;
+        CFNumberRef value = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloatType, &gain);
+        CFDictionarySetValue(map, key, value);
+        CFRelease(value);
+        CFRelease(key);
+    }
+    const CFPropertyListRef payload = map;
+    const OSStatus status = AudioObjectSetPropertyData(device, &address, 0, nullptr, sizeof(payload), &payload);
+    CFRelease(map);
+    return status == noErr ? 0 : -5;
 }
 
 int balance(AudioDeviceID dev, double* outPan) {

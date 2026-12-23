@@ -3,7 +3,9 @@
  * response.
  *
  * Two users: a headphone measurement the listener imports ("make this curve
- * flat"), and the headphone bed renderer's own diffuse-field response. Both hand
+ * flat"), and the headphone bed renderer's own diffuse-field response. An
+ * imported equalizer file with more filters than the bank has goes through
+ * reduceParametricBands() at the end. Both measurement users hand
  * over (frequency, dB) points; the bands come back in the same form the user's
  * parametric EQ stores, and each band is judged by the exact response of the
  * biquad the engine will run (Biquad, RBJ cookbook), not an approximation of it.
@@ -324,6 +326,62 @@ inline ParametricFitResult fitParametricCorrection(const std::vector<ResponsePoi
     result.rmsAfterDb = p.rms(bands);
     for (std::size_t i = 0; i < p.freqs.size(); ++i)
         result.worstAfterDb = std::max(result.worstAfterDb, std::fabs(p.target[i] - applied[i]));
+    result.bandsUsed = bands.size();
+    for (std::size_t b = 0; b < bands.size(); ++b) result.bands[b] = bands[b];
+    return result;
+}
+
+// An equalizer somebody else made (an imported file), in at most maxBands of
+// its own kinds. The target is what its filters do together. While there are
+// too many, the one the others can best stand in for is taken out (each tried,
+// the rest fitted together), so a shelf stays a shelf.
+struct ParametricReduceResult {
+    std::array<ParametricBand, ParametricEQ::kNumBands> bands{};
+    std::size_t bandsUsed = 0;
+    std::size_t gridPoints = 0;
+    double rmsErrorDb = 0.0;     // what is left between the two, 20 Hz up
+    double peakBeforeDb = 0.0;   // the highest boost the given filters reach
+    double peakAfterDb = 0.0;    // and the highest the bands reach
+};
+
+inline ParametricReduceResult reduceParametricBands(const std::vector<ParametricBand>& filters,
+                                                    const ParametricFitSettings& settings) {
+    using namespace parametric_fit;
+    ParametricReduceResult result;
+    const std::size_t maxBands = std::min(settings.maxBands, result.bands.size());
+    const double lo = settings.minHz;
+    const double hi = std::min(settings.maxHz, 0.45 * settings.sampleRate);
+    if (filters.empty() || maxBands == 0 || !(hi > lo * 1.1)) return result;
+
+    Problem p;
+    p.fs = settings.sampleRate;
+    const std::size_t steps = static_cast<std::size_t>(std::floor(std::log2(hi / lo) * kStepsPerOctave));
+    for (std::size_t i = 0; i <= steps; ++i) p.freqs.push_back(lo * std::pow(2.0, static_cast<double>(i) / kStepsPerOctave));
+    p.target = p.sum(filters);
+    result.gridPoints = p.freqs.size();
+
+    // Every candidate is fitted again before it is judged: which filter the
+    // others can best stand in for is not the one that is smallest by itself.
+    // A few dozen small fits, once per imported file.
+    std::vector<ParametricBand> bands = filters;
+    while (bands.size() > maxBands) {
+        double cheapest = std::numeric_limits<double>::infinity();
+        std::vector<ParametricBand> without;
+        for (std::size_t b = 0; b < bands.size(); ++b) {
+            std::vector<ParametricBand> trial = bands;
+            trial.erase(trial.begin() + static_cast<std::ptrdiff_t>(b));
+            fitTogether(p, trial, settings);
+            const double cost = p.rms(trial);
+            if (cost < cheapest) { cheapest = cost; without = std::move(trial); }
+        }
+        if (without.empty()) break;
+        bands = std::move(without);
+    }
+
+    const auto applied = p.sum(bands);
+    result.rmsErrorDb = p.rms(bands);
+    result.peakBeforeDb = std::max(0.0, *std::max_element(p.target.begin(), p.target.end()));
+    result.peakAfterDb = std::max(0.0, *std::max_element(applied.begin(), applied.end()));
     result.bandsUsed = bands.size();
     for (std::size_t b = 0; b < bands.size(); ++b) result.bands[b] = bands[b];
     return result;

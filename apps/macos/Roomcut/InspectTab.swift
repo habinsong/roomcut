@@ -103,7 +103,8 @@ struct InspectTab: View {
 
             RoomcutSection(L("Output", "Output", "出力", "Sortie", "Ausgabe")) {
                 RoomcutRow(L("장치", "Device", "デバイス", "Périphérique", "Gerät"), systemImage: "hifispeaker") {
-                    valueText(deviceName, tint: model.status.reachable ? RoomcutTokens.blue(scheme) : .secondary).lineLimit(1)
+                    FittedName(name: deviceName, fit: NameFit(deviceName, maxWidth: 200), alignment: .trailing)
+                        .foregroundStyle(model.status.reachable ? RoomcutTokens.blue(scheme) : .secondary)
                 }
                 RoomcutDivider()
                 RoomcutRow(L("볼륨", "Volume", "音量", "Volume", "Lautstärke"), systemImage: "speaker.wave.2") {

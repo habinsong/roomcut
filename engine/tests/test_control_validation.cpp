@@ -67,6 +67,16 @@ static void requestBoundaries() {
     badPose = pose; badPose.raw.header.msgh_size -= 8;
     CHECK(!roomcut::normalizeControlRequest(badPose), "a truncated head pose is rejected");
 
+    // Suspending the Space effects is a short lease: a longer one is refused,
+    // so nothing can switch them off for good.
+    auto suspend = request(ROOMCUT_MSG_SUSPEND_SPATIAL, sizeof(RoomcutSuspendSpatialRequest));
+    suspend.suspendSpatial.seconds = 15;
+    CHECK(roomcut::normalizeControlRequest(suspend), "a suspension is accepted");
+    auto badSuspend = suspend; badSuspend.suspendSpatial.seconds = 61;
+    CHECK(!roomcut::normalizeControlRequest(badSuspend), "a suspension longer than a minute is rejected");
+    badSuspend = suspend; badSuspend.raw.header.msgh_size -= 4;
+    CHECK(!roomcut::normalizeControlRequest(badSuspend), "a truncated suspension is rejected");
+
     // Listening-test burst: the length and level reach the render thread as
     // they are, so both are held to their ranges here. Any channel is allowed —
     // one outside 0-6 is how a burst is stopped.

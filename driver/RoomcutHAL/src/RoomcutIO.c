@@ -6,6 +6,7 @@
  * if the engine is unavailable, the callback remains a safe non-blocking sink.
  */
 #include "RoomcutDriver.h"
+#include "RoomcutClients.h"
 #include "RoomcutTransport.h"
 
 #include <mach/mach_time.h>
@@ -27,9 +28,9 @@
 
 OSStatus Roomcut_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID)
 {
-    (void)inClientID;
     if (inDriver == NULL) return kAudioHardwareBadObjectError;
     if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
+    Roomcut_ClientsSetRunning(inClientID, true);
 
     pthread_mutex_lock(&gRoomcut.stateMutex);
     if (gRoomcut.ioRunnerCount == 0) {
@@ -47,9 +48,9 @@ OSStatus Roomcut_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDe
 
 OSStatus Roomcut_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID)
 {
-    (void)inClientID;
     if (inDriver == NULL) return kAudioHardwareBadObjectError;
     if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
+    Roomcut_ClientsSetRunning(inClientID, false);
 
     pthread_mutex_lock(&gRoomcut.stateMutex);
     if (gRoomcut.ioRunnerCount > 0) {
@@ -96,6 +97,10 @@ OSStatus Roomcut_WillDoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObj
     Boolean willDo = false;
     Boolean inPlace = true;
     switch (inOperationID) {
+        case kAudioServerPlugInIOOperationProcessOutput:
+            willDo = true;   /* per-app volume, before the mix */
+            inPlace = true;
+            break;
         case kAudioServerPlugInIOOperationWriteMix:
             willDo = true;   /* we consume the mixed output */
             inPlace = true;
@@ -125,10 +130,17 @@ OSStatus Roomcut_BeginIOOperation(AudioServerPlugInDriverRef inDriver, AudioObje
  */
 OSStatus Roomcut_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, AudioObjectID inStreamObjectID, UInt32 inClientID, UInt32 inOperationID, UInt32 inIOBufferFrameSize, const AudioServerPlugInIOCycleInfo* inIOCycleInfo, void* ioMainBuffer, void* ioSecondaryBuffer)
 {
-    (void)inStreamObjectID; (void)inClientID;
+    (void)inStreamObjectID;
     (void)inIOCycleInfo; (void)ioSecondaryBuffer;
     if (inDriver == NULL) return kAudioHardwareBadObjectError;
     if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
+
+    /* Once per client per cycle, on that client's own audio in the stream's
+     * float format, before the host mixes it with the others. */
+    if (inOperationID == kAudioServerPlugInIOOperationProcessOutput) {
+        Roomcut_ClientsProcess(inClientID, (float*)ioMainBuffer, inIOBufferFrameSize, ROOMCUT_MVP_CHANNELS);
+        return kAudioHardwareNoError;
+    }
 
     if (inOperationID != kAudioServerPlugInIOOperationWriteMix || ioMainBuffer == NULL) {
         return kAudioHardwareNoError;

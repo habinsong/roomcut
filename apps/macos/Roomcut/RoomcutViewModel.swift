@@ -123,6 +123,29 @@ public final class RoomcutViewModel: ObservableObject {
     public var appearance: RoomcutAppearance { preferences.appearance }
     public var themeSyncEnabled: Bool { preferences.themeSync }
     public var language: AppLanguage { preferences.language }
+    public var hotkeysEnabled: Bool { preferences.hotkeysEnabled }
+    public var hotkeys: [HotkeyAction: HotkeyBinding] { preferences.hotkeys }
+    // While a shortcut is being recorded the registered ones are released, so
+    // pressing one of them reaches the recorder.
+    @Published public var recordingHotkey = false
+    // Combinations macOS would not register (another app owns them).
+    @Published public var unavailableHotkeys: Set<HotkeyAction> = []
+    public var updateCheckEnabled: Bool { preferences.updateCheckEnabled }
+    // A release newer than the running app, once a check has found one.
+    @Published public var availableUpdate: ReleaseInfo?
+    var updateCheckedAt: Date?
+    public var suspendsSpaceInCalls: Bool { preferences.suspendsSpaceInCalls }
+    // A call is going on and the Space effects are being held back for it.
+    @Published public var callActive = false
+    var callHold = CallHold()
+    var spatialSuspensionSentAt: Date?
+    var spatialSuspensionSend: Task<Void, Never>? // the last one, to keep their order
+    @Published public var appVolumeEntries: [AppVolumeEntry] = []
+    @Published public var appVolumeSupport: AppVolumeSupport = .unknown
+    // Which app a driver client belongs to; replaced in tests.
+    var appIdentity: (AudioAppClient) -> AppIdentity = AppIdentity.of
+    var appVolumeWriter: Task<Void, Never>?
+    var appVolumesDirty = false
     @Published public internal(set) var analysis: RoomcutAnalysisSnapshot?
     public var deviceAutoPresetEnabled: Bool { presetStore.autoApply }
 
@@ -234,6 +257,7 @@ public final class RoomcutViewModel: ObservableObject {
 
     // The hardware list moved: drop the cached list and read it now.
     public func deviceListDidChange() {
+        restoreAppVolumes() // a restarted audio server has forgotten them
         poller.invalidateDeviceList()
         Task { await refreshNow(waitForDevices: true) }
     }
@@ -302,6 +326,7 @@ public final class RoomcutViewModel: ObservableObject {
         if plan.deviceChanged { poller.invalidateDevices() }
         let shouldRefreshDeviceList = poller.isDue(.devices, at: refreshDate, force: plan.forceDeviceRefresh)
         let shouldRefreshControlState = poller.isDue(.controls, at: refreshDate, force: plan.forceDeviceRefresh)
+        if plan.wasOffline { restoreAppVolumes() }
 
         let underrunActiveNow = RefreshPlanner.underrunsActive(
             previous: lastUnderruns, current: nextStatus.underruns, peak: nextStatus.peak)

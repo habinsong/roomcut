@@ -20,6 +20,10 @@ public protocol EngineClientProtocol: AnyObject {
     func getAnalysis() async throws -> RoomcutAnalysisSnapshot
     func setPreset(_ presetId: String) async throws
     func setBypass(_ on: Bool) async throws
+    func suspendSpatial(seconds: Int) async throws
+    // Per-app volume on the Roomcut device (no engine involved).
+    func audioApps() async throws -> [AudioAppClient]
+    func setAppVolumes(_ volumes: [String: Double]) async throws
     func setKeepDefault(_ on: Bool) async throws
     func setParams(_ params: EngineParameters) async throws
     func getComparison() async throws -> EngineComparisonState
@@ -70,6 +74,9 @@ public extension EngineClientProtocol {
         DeviceReadback.capture(using: self, uid: uid, devices: includeDevices, controls: includeControls)
     }
     func getComparison() async throws -> EngineComparisonState { throw EngineClientError.transport(-3) }
+    func suspendSpatial(seconds: Int) async throws { throw EngineClientError.transport(-3) }
+    func audioApps() async throws -> [AudioAppClient] { throw EngineClientError.transport(-3) }
+    func setAppVolumes(_ volumes: [String: Double]) async throws { throw EngineClientError.transport(-3) }
     // Live head orientation. Fire-and-forget by design: at the tracker's rate a
     // dropped update is replaced by the next one a few milliseconds later, and
     // waiting on each would stall the motion callback.
@@ -269,6 +276,43 @@ public final class LiveEngineClient: EngineClientProtocol {
     public func setBypass(_ on: Bool) async throws {
         try await runOnQueue {
             let rc = roomcutClientSetBypass(on ? 1 : 0)
+            guard rc == 0 else { throw EngineClientError.transport(rc) }
+        }
+    }
+
+    public func suspendSpatial(seconds: Int) async throws {
+        try await runOnQueue {
+            let rc = roomcutClientSuspendSpatial(Int32(seconds))
+            guard rc == 0 else { throw EngineClientError.transport(rc) }
+        }
+    }
+
+    public func audioApps() async throws -> [AudioAppClient] {
+        try await runOnQueue {
+            var buffer = [RoomcutClientAudioApp](repeating: RoomcutClientAudioApp(), count: 128)
+            let count = buffer.withUnsafeMutableBufferPointer { roomcutClientAudioApps($0.baseAddress, Int32($0.count)) }
+            guard count >= 0 else { throw EngineClientError.transport(count) }
+            return buffer.prefix(Int(count)).map { entry in
+                let bundle = withUnsafeBytes(of: entry.bundleID) { bytes in
+                    String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+                }
+                return AudioAppClient(pid: entry.pid, bundleID: bundle, playing: entry.playing != 0)
+            }
+        }
+    }
+
+    public func setAppVolumes(_ volumes: [String: Double]) async throws {
+        try await runOnQueue {
+            let names = volumes.keys.sorted()
+            let copies = names.map { strdup($0) }
+            defer { copies.forEach { free($0) } }
+            let pointers = copies.map { UnsafePointer($0) }
+            let levels = names.map { Float(volumes[$0] ?? 1) }
+            let rc = pointers.withUnsafeBufferPointer { ids in
+                levels.withUnsafeBufferPointer { values in
+                    roomcutClientSetAppVolumes(ids.baseAddress, values.baseAddress, Int32(names.count))
+                }
+            }
             guard rc == 0 else { throw EngineClientError.transport(rc) }
         }
     }

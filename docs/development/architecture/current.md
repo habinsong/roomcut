@@ -1,6 +1,6 @@
 # 현재 책임 구조
 
-2026-09-09 작업 트리 기준입니다. 파일별 전체 원문과 최신 행 수는 [생성 목록](../generated/README.md)에 있습니다.
+2026-09-09 작업 트리 기준이며, 2026-12-23에 추가한 모듈을 표에 더했습니다. 파일별 전체 원문과 최신 행 수는 [생성 목록](../generated/README.md)에 있습니다.
 행 수는 조사 대상을 찾는 지표이며 행 수만으로 God object 여부를 판정하지 않습니다.
 
 ## 실행 경계
@@ -58,6 +58,12 @@ SwiftUI / AppKit
 | `Biquad`, `GraphicEQ`, `ParametricEQ`, `Spatial`, `Compressor`, `Limiter` | 개별 DSP 상태와 처리 | 각 DSP 검사와 실제 렌더 통합 검사 |
 | `KWeightedLevel`, `ComparisonLevelMatch` | 비교용 가중 레벨 추정·보정 | 규격 인증 미터와 구분한 신호 검사 |
 | `RoomcutIO.c`, `RoomcutTransport.c`, `RoomcutProperties.c`, `RoomcutPlugIn.c` | HAL IO·Mach 연결·장치 속성·플러그인 수명 | 링·핸드셰이크·생존 확인 호스트 검사 |
+| `RoomcutClients.c`, `roomcut_app_volume.h` | 장치 클라이언트 표와 앱별 게인. IO 스레드는 원자값만 읽고 블록 안에서 게인을 램프 | `driver_clients`, `driver_model`, `client_devices`. 실제 coreaudiod는 설치 후 |
+| `AppVolumes`, `RoomcutViewModel+AppVolumes`, `AppVolumeList` | 클라이언트를 소유 앱으로 묶기·선택 저장·재전송·목록 표시 | `AppVolumeTests` |
+| `AppCommand`, `GlobalHotkeys`, `RoomcutViewModel+Commands` | URL·단축키를 같은 명령으로 해석·실행 | `AppCommandTests`. 시스템 등록은 앱 실행에서 |
+| `CallActivity` | Core Audio 프로세스 객체로 통화 판정, 시작·종료 지연 | `CallActivityTests`, `dsp_chain`, `control_validation` |
+| `UpdateCheck` | 선택한 경우에만 GitHub 릴리스 조회 | `UpdateCheckTests` |
+| `EqualizerFile`, `reduceParametricBands` | 파라메트릭 EQ 파일 해석과 6밴드 축약 | `EqualizerFileTests`, `parametric_fit` |
 | `shared/protocol`, `shared/schemas` | C 메시지·공유 메모리 계약과 JSON 스키마 | 길이·버전·범위·호환성; 스키마 존재가 기능 구현을 뜻하지 않음 |
 | `CMakeLists.txt`, `Package.swift`, `.github/workflows`, `scripts` | 빌드·검사·패키징·개발 도구 | 네이티브/Swift 빌드와 각 도구 검증 |
 

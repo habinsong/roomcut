@@ -14,6 +14,8 @@
  * them directly (NullAudio is read as a spec, not copied — docs/02).
  */
 #include "RoomcutDriver.h"
+#include "RoomcutClients.h"
+#include "roomcut_app_volume.h"
 #include "roomcut_volume.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -285,6 +287,9 @@ static Boolean Device_Has(const AudioObjectPropertyAddress* a)
         case kAudioDevicePropertyIcon:
         case kAudioDevicePropertyPreferredChannelsForStereo:
         case kAudioDevicePropertyPreferredChannelLayout:
+        case kAudioObjectPropertyCustomPropertyInfoList:
+        case ROOMCUT_PROPERTY_APP_LIST:
+        case ROOMCUT_PROPERTY_APP_GAINS:
             return true;
         default:
             return false;
@@ -326,6 +331,10 @@ static OSStatus Device_GetSize(const AudioObjectPropertyAddress* a, UInt32* outS
         case kAudioDevicePropertyIcon:             *outSize = sizeof(CFURLRef); return kAudioHardwareNoError;
         case kAudioDevicePropertyPreferredChannelsForStereo: *outSize = 2 * sizeof(UInt32); return kAudioHardwareNoError;
         case kAudioDevicePropertyPreferredChannelLayout: *outSize = offsetof(AudioChannelLayout, mChannelDescriptions); return kAudioHardwareNoError;
+        case kAudioObjectPropertyCustomPropertyInfoList:
+            *outSize = 2 * sizeof(AudioServerPlugInCustomPropertyInfo); return kAudioHardwareNoError;
+        case ROOMCUT_PROPERTY_APP_LIST:
+        case ROOMCUT_PROPERTY_APP_GAINS:           *outSize = sizeof(CFPropertyListRef); return kAudioHardwareNoError;
         default: return kAudioHardwareUnknownPropertyError;
     }
 }
@@ -458,6 +467,24 @@ static OSStatus Device_Get(const AudioObjectPropertyAddress* a, UInt32 inDataSiz
             *outSize = offsetof(AudioChannelLayout, mChannelDescriptions);
             return kAudioHardwareNoError;
         }
+        case kAudioObjectPropertyCustomPropertyInfoList: {
+            AudioServerPlugInCustomPropertyInfo* info = (AudioServerPlugInCustomPropertyInfo*)outData;
+            const AudioObjectPropertySelector selectors[2] = { ROOMCUT_PROPERTY_APP_LIST, ROOMCUT_PROPERTY_APP_GAINS };
+            UInt32 count = inDataSize / sizeof(AudioServerPlugInCustomPropertyInfo);
+            if (count > 2) count = 2;
+            for (UInt32 i = 0; i < count; ++i) {
+                info[i].mSelector = selectors[i];
+                info[i].mPropertyDataType = kAudioServerPlugInCustomPropertyDataTypeCFPropertyList;
+                info[i].mQualifierDataType = kAudioServerPlugInCustomPropertyDataTypeNone;
+            }
+            *outSize = count * sizeof(AudioServerPlugInCustomPropertyInfo);
+            return kAudioHardwareNoError;
+        }
+        /* The host releases what is returned once it has been passed on. */
+        case ROOMCUT_PROPERTY_APP_LIST:
+            *((CFPropertyListRef*)outData) = Roomcut_ClientsCopyList(); *outSize = sizeof(CFPropertyListRef); return kAudioHardwareNoError;
+        case ROOMCUT_PROPERTY_APP_GAINS:
+            *((CFPropertyListRef*)outData) = Roomcut_ClientsCopyGains(); *outSize = sizeof(CFPropertyListRef); return kAudioHardwareNoError;
         default:
             return kAudioHardwareUnknownPropertyError;
     }
@@ -722,7 +749,8 @@ OSStatus Roomcut_IsPropertySettable(AudioServerPlugInDriverRef inDriver, AudioOb
     Boolean settable = false;
     switch (inObjectID) {
         case kObjectID_Device:
-            settable = (inAddress->mSelector == kAudioDevicePropertyNominalSampleRate);
+            settable = (inAddress->mSelector == kAudioDevicePropertyNominalSampleRate ||
+                        inAddress->mSelector == ROOMCUT_PROPERTY_APP_GAINS);
             break;
         case kObjectID_Volume_Output_Master:
             settable = (inAddress->mSelector == kAudioLevelControlPropertyScalarValue ||
@@ -769,6 +797,7 @@ static Boolean Roomcut_IsListProperty(AudioObjectPropertySelector selector)
         case kAudioDevicePropertyAvailableNominalSampleRates:
         case kAudioStreamPropertyAvailableVirtualFormats:
         case kAudioStreamPropertyAvailablePhysicalFormats:
+        case kAudioObjectPropertyCustomPropertyInfoList:
             return true;
         default:
             return false;
@@ -815,6 +844,17 @@ OSStatus Roomcut_SetPropertyData(AudioServerPlugInDriverRef inDriver, AudioObjec
                  * quiesce; encode the rate in the change action. */
                 if (gRoomcut_Host != NULL) {
                     gRoomcut_Host->RequestDeviceConfigurationChange(gRoomcut_Host, kObjectID_Device, (UInt64)requested, NULL);
+                }
+                return kAudioHardwareNoError;
+            }
+            if (inAddress->mSelector == ROOMCUT_PROPERTY_APP_GAINS) {
+                if (inDataSize < sizeof(CFPropertyListRef)) return kAudioHardwareBadPropertySizeError;
+                if (!Roomcut_ClientsSetGains(*((const CFPropertyListRef*)inData))) {
+                    return kAudioHardwareIllegalOperationError;
+                }
+                if (gRoomcut_Host != NULL) {
+                    AudioObjectPropertyAddress changed = { ROOMCUT_PROPERTY_APP_GAINS, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+                    gRoomcut_Host->PropertiesChanged(gRoomcut_Host, kObjectID_Device, 1, &changed);
                 }
                 return kAudioHardwareNoError;
             }

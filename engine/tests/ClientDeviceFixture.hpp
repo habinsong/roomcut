@@ -1,6 +1,7 @@
 #pragma once
 
 #include "roomcut_client.h"
+#include "roomcut_app_volume.h"
 #include "Control.hpp"
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -11,7 +12,9 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -42,6 +45,29 @@ Device real, virtualDevice;
 AudioDeviceID defaultOutput = realID;
 unsigned defaultWrites = 0, physicalWrites = 0, totalWrites = 0;
 bool failDefault = false, failPhysical = false;
+// Per-app volume: the Roomcut device's custom properties.
+bool appProperties = true;
+std::map<std::string, float> appGains;
+CFDictionaryRef appEntry(int pid, const char* bundle, bool playing) {
+    CFNumberRef number = CFNumberCreate(nullptr, kCFNumberIntType, &pid);
+    CFStringRef name = CFStringCreateWithCString(nullptr, bundle, kCFStringEncodingUTF8);
+    const void* keys[3] = {CFSTR(ROOMCUT_APP_KEY_PID), CFSTR(ROOMCUT_APP_KEY_BUNDLE), CFSTR(ROOMCUT_APP_KEY_PLAYING)};
+    const void* values[3] = {number, name, playing ? kCFBooleanTrue : kCFBooleanFalse};
+    CFDictionaryRef entry = CFDictionaryCreate(nullptr, keys, values, 3, &kCFTypeDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    CFRelease(number); CFRelease(name);
+    return entry;
+}
+CFArrayRef appList() {
+    CFMutableArrayRef list = CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
+    CFDictionaryRef music = appEntry(501, "com.example.music", true);
+    CFDictionaryRef call = appEntry(502, "com.example.call", false);
+    CFArrayAppendValue(list, music);
+    CFArrayAppendValue(list, CFSTR("not an entry"));
+    CFArrayAppendValue(list, call);
+    CFRelease(music); CFRelease(call);
+    return list;
+}
 AudioStreamBasicDescription physicalFormat{};
 std::vector<AudioStreamRangedDescription> physicalFormats;
 AudioStreamRangedDescription availableFormat(double rate) {
@@ -72,6 +98,7 @@ unsigned boostWrites = 0, stateReads = 0;
 void reset() {
     real = {}; virtualDevice = {};
     defaultOutput = realID; defaultWrites = physicalWrites = totalWrites = 0;
+    appProperties = true; appGains.clear();
     failDefault = failPhysical = false; physicalFormat = availableFormat(48000).mFormat;
     physicalFormats = {availableFormat(48000), availableFormat(96000)};
     std::lock_guard<std::mutex> lock(engineMutex);
@@ -139,6 +166,8 @@ kern_return_t bootstrap_look_up(mach_port_t, const name_t name, mach_port_t* ser
 Boolean AudioObjectHasProperty(AudioObjectID id, const AudioObjectPropertyAddress* address) {
     if (id == streamID && address->mSelector == kAudioStreamPropertyLatency) return true;
     auto* d = device(id);
+    if (address->mSelector == ROOMCUT_PROPERTY_APP_LIST || address->mSelector == ROOMCUT_PROPERTY_APP_GAINS)
+        return d && d->present && id == virtualID && appProperties;
     return d && d->present && (address->mSelector != kAudioDevicePropertyVolumeScalar || d->hasVolume);
 }
 OSStatus AudioObjectIsPropertySettable(AudioObjectID id, const AudioObjectPropertyAddress* address, Boolean* result) {
@@ -194,6 +223,8 @@ OSStatus AudioObjectGetPropertyData(AudioObjectID id, const AudioObjectPropertyA
     auto* d = device(id);
     if (!d || !d->present) return kAudioHardwareBadObjectError;
     switch (address->mSelector) {
+    case ROOMCUT_PROPERTY_APP_LIST:
+        *static_cast<CFPropertyListRef*>(output) = appList(); *size = sizeof(CFPropertyListRef); return noErr;
     case kAudioDevicePropertyStreams:
         *static_cast<AudioStreamID*>(output) = streamID; *size = sizeof(streamID); return noErr;
     case kAudioDevicePropertyNominalSampleRate:
@@ -237,6 +268,20 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID id, const AudioObjectPropertyA
     }
     auto* d = device(id);
     if (!d || !d->present) return kAudioHardwareBadObjectError;
+    if (address->mSelector == ROOMCUT_PROPERTY_APP_GAINS && id == virtualID) {
+        const auto map = *static_cast<const CFDictionaryRef*>(input);
+        std::vector<const void*> keys(CFDictionaryGetCount(map)), values(CFDictionaryGetCount(map));
+        CFDictionaryGetKeysAndValues(map, keys.data(), values.data());
+        appGains.clear();
+        for (size_t i = 0; i < keys.size(); ++i) {
+            char name[256] = {};
+            float gain = -1;
+            CFStringGetCString(static_cast<CFStringRef>(keys[i]), name, sizeof(name), kCFStringEncodingUTF8);
+            CFNumberGetValue(static_cast<CFNumberRef>(values[i]), kCFNumberFloatType, &gain);
+            appGains[name] = gain;
+        }
+        return noErr;
+    }
     if (address->mSelector == kAudioDevicePropertyNominalSampleRate) {
         ++d->rateWrites;
         if (d->failRate) return kAudioHardwareUnspecifiedError;

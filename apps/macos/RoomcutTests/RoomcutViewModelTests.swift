@@ -1243,6 +1243,18 @@ final class FakeEngineClient: EngineClientProtocol {
         setPresetIds.append(presetId)
     }
 
+    var audioAppClients: [AudioAppClient] = []
+    var audioAppsError: Error?
+    var appVolumeWrites: [[String: Double]] = []
+    func audioApps() async throws -> [AudioAppClient] {
+        if let audioAppsError { throw audioAppsError }
+        return audioAppClients
+    }
+    func setAppVolumes(_ volumes: [String: Double]) async throws { appVolumeWrites.append(volumes) }
+
+    var suspensions: [Int] = []
+    func suspendSpatial(seconds: Int) async throws { suspensions.append(seconds) }
+
     var failSetBypass = false
     var bypassValues: [Bool] = []
     var bypassWriteHandler: (@MainActor (Bool) async throws -> Void)?
