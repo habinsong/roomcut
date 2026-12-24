@@ -115,3 +115,4 @@ ARC-01의 남은 진단/서비스 수명, Room Tune 입력 신뢰도, 선택적 
 2026-12-24: 스피커 거리, 선형 위상 EQ, 곡별 음량 맞춤. [기록](../verification/2026-12-24-distance-phase-track.md). 청취는 PLACE-01·PHASE-01·TRACK-01.
 2026-12-25: 앨범 음량 유지, 선형 위상 EQ 지연 단축. [기록](../verification/2026-12-25-album-latency.md).
 2026-12-25: 처음 듣는 곡의 음량, 변경 코드 점검. [기록](../verification/2026-12-25-first-play-review.md).
+2026-12-25: 스피커 Wide·Space 처리 비용. [기록](../verification/2026-12-25-space-cost.md).

@@ -17,6 +17,7 @@
 | [개발 계획](plan/roadmap.md) | 안정화 → 책임 분리 → EQ 개선 → 측정과 최적화의 실행 단위 |
 | [현재 이슈](issues/current.md) | 재현된 결함, 검증 완료 범위, 미검증 항목과 다음 행동 |
 | [웹 레퍼런스](references/catalog.md) | 직접 확인한 공식 자료, 확인일, 적용할 코드와 한계 |
+| [스피커 Wide·Space 처리 비용](verification/2026-12-25-space-cost.md) | 1.1.4 대비 CPU, 최적화 전후 출력 차이 |
 | [첫 재생 음량·변경 코드 점검](verification/2026-12-25-first-play-review.md) | 처음 듣는 곡의 음량 오차, 점검에서 찾은 결함과 수정 |
 | [앨범 음량 유지·선형 위상 EQ 지연](verification/2026-12-25-album-latency.md) | 지연 전후, 응답 오차, 이어 재생한 곡의 음량과 미확인 |
 | [스피커 거리·선형 위상 EQ·곡별 음량 맞춤](verification/2026-12-24-distance-phase-track.md) | 지연, 응답 오차, 음량 오차, 비용과 미확인 |
