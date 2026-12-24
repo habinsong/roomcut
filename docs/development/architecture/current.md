@@ -1,6 +1,6 @@
 # 현재 책임 구조
 
-2026-09-09 작업 트리 기준이며, 2026-12-23에 추가한 모듈을 표에 더했습니다. 파일별 전체 원문과 최신 행 수는 [생성 목록](../generated/README.md)에 있습니다.
+2026-09-09 작업 트리 기준이며, 2026-12-24까지 추가한 모듈을 표에 더했습니다. 파일별 전체 원문과 최신 행 수는 [생성 목록](../generated/README.md)에 있습니다.
 행 수는 조사 대상을 찾는 지표이며 행 수만으로 God object 여부를 판정하지 않습니다.
 
 ## 실행 경계
@@ -57,6 +57,16 @@ SwiftUI / AppKit
 | `AnalysisTap`, `AnalysisWorker` | 완성된 분석 구간 전달·비실시간 계산 | `analysis_tap` |
 | `DSPChain`, `DSPPath`, `ComparisonProcessor` | 처리 경로·파라미터 전환·A/B 신호 처리 | `dsp_chain`, `dsp_transitions`, `comparison` |
 | `Biquad`, `GraphicEQ`, `ParametricEQ`, `Spatial`, `Compressor`, `Limiter` | 개별 DSP 상태와 처리 | 각 DSP 검사와 실제 렌더 통합 검사 |
+| `TruePeak` | 샘플 사이 피크 검출. `Limiter`가 출력과 원본에 하나씩 사용 | `limiter` |
+| `LoudnessContour`, `VolumeController::attenuationDb`, `RoomcutViewModel+Loudness` | 음량이 기준보다 낮은 만큼의 음색 보정. 파라미터·프리셋·A/B에 포함하지 않음(메시지 19) | `loudness_contour`, `engine_state`, `device_services`, `RoomcutViewModelTests` |
+| `LinearPhaseEQ`, `RoomcutViewModel+Playback` | 정적 EQ 밴드를 2048탭 대칭 FIR로 처리. 낮고 좁은 밴드는 경로에 남김. `DSPChain`이 경로에서 해당 밴드를 빼고 지연을 맞춤(메시지 20) | `linear_phase`, `render_pipeline` |
+| `TrackGain`, `TrackLevelStore`, `RoomcutViewModel+Playback` | 엔진은 곡의 음량 측정과 게인, 이어지는 앨범의 게인 유지. 앱은 곡·앨범 식별과 측정값 기억. `RenderPipeline`에서 EQ 앞(메시지 21) | `track_gain`, `render_pipeline`, `RoomcutViewModelTests` |
+| `SceneSplitter`, `Fft` | 스테레오를 40개 ERB 대역에서 중앙·패닝·앰비언스로 분리. 48 kHz 지연 5.3 ms | `scene_splitter` |
+| `Upmixer`, `SurroundStage`, `ExternalBed` | 헤드폰 5.1/7.1. 렌더 종류가 바뀔 때 드라이 신호로 페이드한 뒤 교체 | `upmix`, `surround_stage`, `external_bed`, `spatial_mixer_bed` |
+| `SpeakerStage`, `TransauralFilter`, `TransauralTable` | 스피커 Wide/3D/Crosstalk 3D. 표는 `scripts/speaker-stage/fit-filters.py`가 생성 | `speaker_stage`, `speaker_chain` |
+| `SceneAdapter` | Auto: 앰비언스+룸 비율 유지, 음성 판별 | `auto_surround` |
+| `RoomcutViewModel+Spatial`, `CoreAudioDevices::outputKind` | 장치별 스피커/헤드폰 전환, 스피커 각도(엔진 저장, 메시지 18) | `RoomcutViewModelTests`, `client_devices`, `control`, `engine_state` |
+| `SpeakerPlacement`, `RoomcutViewModel+SpeakerPlacement` | 거리와 간격에서 각도 계산, 출력 장치별 기억. 엔진에는 각도만 전달 | `RoomcutViewModelTests` |
 | `KWeightedLevel`, `ComparisonLevelMatch` | 비교용 가중 레벨 추정·보정 | 규격 인증 미터와 구분한 신호 검사 |
 | `RoomcutIO.c`, `RoomcutTransport.c`, `RoomcutProperties.c`, `RoomcutPlugIn.c` | HAL IO·Mach 연결·장치 속성·플러그인 수명 | 링·핸드셰이크·생존 확인 호스트 검사 |
 | `RoomcutClients.c`, `roomcut_app_volume.h` | 장치 클라이언트 표와 번들 ID·`pid:`별 게인, 클라이언트별 출력 주기로 판정하는 재생 여부. IO 스레드는 원자값만 다루고 블록 안에서 게인을 램프 | `driver_clients`, `driver_model`, `client_devices`. 실제 coreaudiod는 설치 후 |

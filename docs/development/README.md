@@ -17,6 +17,11 @@
 | [개발 계획](plan/roadmap.md) | 안정화 → 책임 분리 → EQ 개선 → 측정과 최적화의 실행 단위 |
 | [현재 이슈](issues/current.md) | 재현된 결함, 검증 완료 범위, 미검증 항목과 다음 행동 |
 | [웹 레퍼런스](references/catalog.md) | 직접 확인한 공식 자료, 확인일, 적용할 코드와 한계 |
+| [첫 재생 음량·변경 코드 점검](verification/2026-12-25-first-play-review.md) | 처음 듣는 곡의 음량 오차, 점검에서 찾은 결함과 수정 |
+| [앨범 음량 유지·선형 위상 EQ 지연](verification/2026-12-25-album-latency.md) | 지연 전후, 응답 오차, 이어 재생한 곡의 음량과 미확인 |
+| [스피커 거리·선형 위상 EQ·곡별 음량 맞춤](verification/2026-12-24-distance-phase-track.md) | 지연, 응답 오차, 음량 오차, 비용과 미확인 |
+| [최적화·트루피크 리미터·작은 음량 보정](verification/2026-12-24-limiter-loudness.md) | 비용 전후, 왜곡·트루피크, 등청감 맞춤 오차와 미확인 |
+| [Space 엔진 교체와 Auto](verification/2026-12-24-space.md) | 스피커 3D·Auto·출력 자동 전환·프리셋 재측정의 수치와 미확인 |
 | [전수 점검과 수정](verification/2026-12-23-audit.md) | 2026-12-23 결함·수정·검사 결과, 확인하지 못한 것과 남긴 한계 |
 | [기능 다섯 가지](verification/2026-12-23-features.md) | EQ 파일 가져오기, 단축키·URL, 새 버전 확인, 통화 중 끄기, 앱별 음량의 동작·검사·미확인 |
 | [1.1.4 릴리스 노트](../RELEASE_NOTES_1.1.4.md) | 영어·한국어·일본어·프랑스어·독일어 사용자 변경 사항 |

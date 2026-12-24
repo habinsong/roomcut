@@ -110,3 +110,8 @@ Now Playing 보조 프로세스 수명이 남았고 후자는 주입 가능한 �
 실제 마이크/AGC·장치 소실·권한 UI와 합성 버퍼/파일 검사는 계속 구분합니다.
 기존 화면·편집 이력·A/B 동작은 유지합니다.
 ARC-01의 남은 진단/서비스 수명, Room Tune 입력 신뢰도, 선택적 다이내믹 EQ, 고샘플레이트 비용 측정도 계속 추적합니다.
+2026-12-24: 스피커 3D·Auto·출력 자동 전환·프리셋 재측정. [기록](../verification/2026-12-24-space.md). 청취는 SPACE-01.
+2026-12-24: 최적화, 트루피크 리미터, 작은 음량 보정. [기록](../verification/2026-12-24-limiter-loudness.md). 청취는 LOUD-01.
+2026-12-24: 스피커 거리, 선형 위상 EQ, 곡별 음량 맞춤. [기록](../verification/2026-12-24-distance-phase-track.md). 청취는 PLACE-01·PHASE-01·TRACK-01.
+2026-12-25: 앨범 음량 유지, 선형 위상 EQ 지연 단축. [기록](../verification/2026-12-25-album-latency.md).
+2026-12-25: 처음 듣는 곡의 음량, 변경 코드 점검. [기록](../verification/2026-12-25-first-play-review.md).

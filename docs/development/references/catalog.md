@@ -65,6 +65,23 @@ Apple의 [기본 출력 속성](https://developer.apple.com/documentation/coreau
 웹 도구가 쓰기 API의 Markdown을 처리하지 못해 공식 페이지가 제공한 `.md` 주소를 직접 읽었습니다.
 C 함수의 이미 적용됨 값 `1`은 Roomcut 자체 계약이며 Apple의 OSStatus와 혼동하지 않습니다.
 
+2026-12-24 Space 엔진 확인 자료:
+
+| 자료 | 적용 |
+|---|---|
+| [arXiv 2612.06005](https://arxiv.org/abs/2612.06005) | 중앙 성분은 필터 없음(`SpeakerStage`), 룸 설정(`RoomSim`) |
+| [arXiv 2601.06621](https://arxiv.org/abs/2601.06621) | 조사 |
+| [arXiv 2601.12950](https://arxiv.org/abs/2601.12950) | 조사 |
+| [Choueiri, Immersive Sound 5장](https://www.theoretica.us/References/Immersive_Sound_(Excerpts_from_Chapter_5).pdf) | 조사 |
+| [DAFx26 논문 14](https://dafx.de/paper-archive/2026/papers/DAFx26_paper_14.pdf) | 조사 |
+| [ISO 226:2023 해설](https://www.jstage.jst.go.jp/article/ast/45/1/45_e23.66/_pdf/-char/en) | 2003년판과의 차이 ±0.3 dB 확인. `LoudnessContour`는 2003년판 값에 맞춤, 표는 저장소에 없음 |
+| [Fierro, Rämö, Välimäki, SMC 2019](https://aaltodoc.aalto.fi/items/6d99e08d-406b-4120-bf82-1a80e2e43c66) | 음량 차이 곡선과 1차 저음 셸프(`LoudnessContour`) |
+| ITU-R BS.1770-4 부속서 2 | 트루피크 검출 방식(`TruePeak`) |
+| ITU-R BS.1770-4 부속서 1 | 통합 음량과 게이트(`ProgrammeLoudness`) |
+| [AES TD1008](https://aes.org/wp-content/uploads/2026/10/20210924_TD1008_v3.13.pdf) | 곡 단위 −16 LUFS(`TrackGain` 기본 목표), 앨범의 가장 큰 곡 −14 LUFS(`kAlbumDb`). [해설](https://productionadvice.co.uk/td1008/) |
+| [Linear-Phase Octave Graphic Equalizer](https://research.aalto.fi/en/publications/linear-phase-octave-graphic-equalizer/) | 조사. 자체 설계는 주파수 표본화와 창 |
+| [DAFx20in22 논문 32](https://dafx.de/paper-archive/2022/papers/DAFx20in22_paper_32.pdf) | 가장 낮은 대역은 IIR, 나머지는 선형 위상 FIR(`LinearPhaseEQ::covers`). 자체 설계 |
+
 자료마다 URL, 확인일, 실제 읽은 내용, 적용할 파일/이슈, 미확인 부분을 기록합니다.
 블로그·검색 요약보다 공식 SDK 문서·공개 소스·표준·제품 제작자의 설명을 우선합니다.
 자료가 바뀌어도 기존 UI를 임의 재설계하지 않습니다. 새 자료만 모으지 말고 검증 가능한 구현/실험으로 연결합니다.
