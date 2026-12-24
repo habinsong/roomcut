@@ -66,7 +66,7 @@ public:
         Pair x = {0.5 * (left - right), 0.5 * (left + right)};   // side, mid
         for (auto& stage : stage_) {
             const Pair y = stage.b0 * x + stage.s1;
-            stage.s1 = stage.b1 * x - stage.a1 * y + stage.s2;
+            stage.s1 = stage.b1 * (x - y) + stage.s2;      // a1 = b1 in a peak
             stage.s2 = stage.b2 * x - stage.a2 * y;
             x = y;
         }
@@ -81,14 +81,14 @@ private:
     // One section of the difference signal (0) beside one of the sum (1).
     typedef double Pair __attribute__((vector_size(16)));
     struct Stage {
-        Pair b0 = {1.0, 1.0}, b1 = {0.0, 0.0}, b2 = {0.0, 0.0}, a1 = {0.0, 0.0}, a2 = {0.0, 0.0}, s1 = {0.0, 0.0}, s2 = {0.0, 0.0};
+        Pair b0 = {1.0, 1.0}, b1 = {0.0, 0.0}, b2 = {0.0, 0.0}, a2 = {0.0, 0.0}, s1 = {0.0, 0.0}, s2 = {0.0, 0.0};
         void peak(std::size_t c, double fs, const transaural::Section& p) {
             const double hz = std::min(std::exp2(p.log2Hz), 0.45 * fs);
             const double amp = std::pow(10.0, p.db / 40.0), w = 2.0 * 3.14159265358979323846 * hz / fs;
             const double alpha = std::sin(w) / (2.0 * std::exp2(p.log2Q)), cosine = std::cos(w);
             const double a0 = 1.0 / (1.0 + alpha / amp);
             b0[c] = (1.0 + alpha * amp) * a0;
-            b1[c] = a1[c] = -2.0 * cosine * a0;
+            b1[c] = -2.0 * cosine * a0;
             b2[c] = (1.0 - alpha * amp) * a0;
             a2[c] = (1.0 - alpha / amp) * a0;
         }

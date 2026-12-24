@@ -66,6 +66,8 @@ public:
     // Of the output behind the input, once the layout chosen now has settled.
     std::size_t latencyFrames() const { return upmixing() ? splitter_.latencyFrames() : 0; }
     bool resting() const { return !upmixing() && amount_ <= 0.0; }
+    // In place of process() while resting(), for a caller that needs no channels.
+    void rest() { warm_ = 0; }
     const SceneShares& shares() const { return splitter_.shares(); }
     // From setLayout() until the split is all there.
     std::size_t settleFrames() const { return warmUpFrames() + static_cast<std::size_t>(fs_ * 0.020) + 1; }

@@ -113,25 +113,26 @@ public:
         const float demand = std::max(framePeak * perCeiling_, between(frame, source));
 
         // 2. Windowed max of the demand, in O(1) amortized via a monotonic
-        //    (decreasing) deque.
+        //    (decreasing) deque. Only what is over the ceiling goes in.
         const std::size_t cap = maxVal_.size();
-        while (maxCount_ > 0) {
-            const std::size_t back = maxTail_ > 0 ? maxTail_ - 1 : cap - 1;
-            if (maxVal_[back] <= demand) { maxTail_ = back; --maxCount_; }
-            else break;
+        if (demand > 1.0f) {
+            while (maxCount_ > 0) {
+                const std::size_t back = maxTail_ > 0 ? maxTail_ - 1 : cap - 1;
+                if (maxVal_[back] <= demand) { maxTail_ = back; --maxCount_; }
+                else break;
+            }
+            maxVal_[maxTail_] = demand;
+            maxIdx_[maxTail_] = pos_;
+            maxTail_ = maxTail_ + 1 < cap ? maxTail_ + 1 : 0;
+            ++maxCount_;
         }
-        maxVal_[maxTail_] = demand;
-        maxIdx_[maxTail_] = pos_;
-        maxTail_ = maxTail_ + 1 < cap ? maxTail_ + 1 : 0;
-        ++maxCount_;
         while (maxCount_ > 0 && maxIdx_[maxHead_] + window_ <= pos_) {
             maxHead_ = maxHead_ + 1 < cap ? maxHead_ + 1 : 0;
             --maxCount_;
         }
-        const float worst = maxVal_[maxHead_];
 
         // 3. Down at once, back up slowly, then smoothed over the look-ahead.
-        const double target = worst > 1.0f ? 1.0 / (double)worst : 1.0;
+        const double target = maxCount_ > 0 ? 1.0 / (double)maxVal_[maxHead_] : 1.0;
         if (target <= envelope_) envelope_ = target;
         else envelope_ = target + (envelope_ - target) * releaseCoeff_;
         if (envelope_ > kUnity) envelope_ = 1.0;

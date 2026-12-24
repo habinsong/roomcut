@@ -189,7 +189,7 @@ public:
         mix_ = bypass_ ? 0.0 : 1.0;
         mixTarget_ = mix_;
         levelIn_ = levelOut_ = 0.0;
-        for (auto& side : levelBass_) side[0] = side[1] = 0.0;
+        levelBass_[0] = levelBass_[1] = Pair{0.0, 0.0};
         levelGain_ = levelTarget_ = 1.0;
         levelTick_ = 0;
         headroom_ = headroomGain_ = 1.0;
@@ -568,12 +568,13 @@ private:
     static constexpr double kLevelBassHz = 120.0;
     static constexpr double kLevelMatchSeconds = 0.25;
     static constexpr double kLevelGainSeconds = 0.05;
-    inline double spatialEnergy(double l, double r, double (&bass)[2]) {
-        bass[0] += levelBassA_ * (l - bass[0]);
-        bass[1] += levelBassA_ * (r - bass[1]);
-        l -= bass[0];
-        r -= bass[1];
-        return levelSpeaker_ ? 0.5 * (l * l + r * r) + 0.25 * (l + r) * (l + r) : l * l + r * r;
+    typedef double Pair __attribute__((vector_size(16)));
+    inline double spatialEnergy(Pair x, Pair& bass) {
+        bass += levelBassA_ * (x - bass);
+        x -= bass;
+        const Pair square = x * x;
+        const double both = square[0] + square[1], sum = x[0] + x[1];
+        return levelSpeaker_ ? 0.5 * both + 0.25 * sum * sum : both;
     }
     inline void matchSurroundLevel(float* frame, double preL, double preR, double heardL, double heardR) {
         if (!levelMatching_ && levelGain_ == 1.0) return;
@@ -583,8 +584,8 @@ private:
         const bool staged = head_.active();
         const double inL = staged ? head_.alignedDryLeft() : preL;
         const double inR = staged ? head_.alignedDryRight() : preR;
-        levelIn_ += levelEnergyA_ * (spatialEnergy(inL, inR, levelBass_[0]) - levelIn_);
-        levelOut_ += levelEnergyA_ * (spatialEnergy(heardL, heardR, levelBass_[1]) - levelOut_);
+        levelIn_ += levelEnergyA_ * (spatialEnergy(Pair{inL, inR}, levelBass_[0]) - levelIn_);
+        levelOut_ += levelEnergyA_ * (spatialEnergy(Pair{heardL, heardR}, levelBass_[1]) - levelOut_);
         // The target moves on a 0.25 s follow; a square root every 16 frames
         // (0.33 ms at 48 kHz) is as good as one per frame at a fraction of the cost.
         if ((levelTick_++ & 15u) == 0u) {
@@ -646,7 +647,8 @@ private:
     double mixTarget_ = 1.0;
     double mixStep_ = 1.0;
     bool levelMatching_ = false, levelSpeaker_ = false, roomOn_ = false;
-    double levelBass_[2][2] = {}, levelBassA_ = 0.03;
+    Pair levelBass_[2] = {};       // of what went in and what is heard
+    double levelBassA_ = 0.03;
     double levelIn_ = 0.0, levelOut_ = 0.0, levelGain_ = 1.0, levelTarget_ = 1.0;
     unsigned levelTick_ = 0, headroomTick_ = 0;
     LoudnessContour contour_{};

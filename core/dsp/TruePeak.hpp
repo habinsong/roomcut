@@ -57,16 +57,16 @@ public:
         past_[1][head_] = past_[1][head_ + kTaps] = right;
     }
 
-    // The larger channel's peak between that sample and the next, both included.
-    // Below `floor` only the samples are read: nothing between them can reach it.
+    // The larger channel's peak between that sample and the next, both included;
+    // 0 where nothing can reach `floor`.
     inline float at(float floor) {
         const float* l = past_[0] + head_; const float* r = past_[1] + head_;
         const float newest = std::max(std::fabs(l[0]), std::fabs(r[0]));
         if (phases_ == 1) return newest;
+        loud_ = newest * most_ > floor ? kTaps : (loud_ > 0 ? loud_ - 1 : 0);
+        if (loud_ == 0) return 0.0f;
         constexpr std::size_t here = kTaps / 2;
         float peak = std::max({std::fabs(l[here]), std::fabs(r[here]), std::fabs(l[here - 1]), std::fabs(r[here - 1])});
-        loud_ = newest * most_ > floor ? kTaps : (loud_ > 0 ? loud_ - 1 : 0);
-        if (loud_ == 0) return peak;
         for (std::size_t p = 0; p + 1 < phases_; ++p) {
             float a = 0.0f, b = 0.0f;
             for (std::size_t k = 0; k < kTaps; ++k) a += taps_[p][k] * l[k];

@@ -319,6 +319,11 @@ public:
 
     inline void processFrame(float* frame, std::size_t channels) {
         if (channels < 2) return;
+        if (!headphone_ && upmix_.resting() && !external_.attached() && !probe_.active()) {
+            upmix_.rest();
+            processSpeakers(frame);
+            return;
+        }
         const bool probing = probe_.active() && headphone_ && shape_.layout >= Upmixer::k51;
         UpmixFrame probe;
         if (probe_.active()) {
@@ -456,6 +461,17 @@ private:
         if (!warm) ++speakerWarm_;
         if (!enabled_)              mix_ = std::max(0.0, mix_ - rampStep_);
         else if (warm && mix_ < 1.0) mix_ = std::min(1.0, mix_ + rampStep_);
+        if (mix_ == 1.0) {
+            frame[0] = static_cast<float>(out.left);
+            frame[1] = static_cast<float>(out.right);
+            alignedDryL_ = out.dryL;
+            alignedDryR_ = out.dryR;
+            heardL_ = out.heardL;
+            heardR_ = out.heardR;
+            diffuseL_ = out.diffuseL;
+            diffuseR_ = out.diffuseR;
+            return;
+        }
         auto blend = [this](double from, double to) { return from + (to - from) * mix_; };
         frame[0] = static_cast<float>(blend(dryL, out.left));
         frame[1] = static_cast<float>(blend(dryR, out.right));

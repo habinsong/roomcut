@@ -136,7 +136,44 @@ static void test_reset_forgets_and_nothing_allocates() {
     CHECK(after == 0.0, "nothing of the old programme comes out after a reset");
 }
 
+template <std::size_t N>
+static void test_the_transform() {
+    static Fft<N> fft;
+    static float re[N], im[N], lateRe[N], lateIm[N], tailRe[N / 4], tailIm[N / 4];
+    Noise noise(5);
+    std::vector<double> inRe(N), inIm(N);
+    for (std::size_t n = 0; n < N; ++n) {
+        re[n] = lateRe[n] = static_cast<float>(noise.next());
+        im[n] = lateIm[n] = static_cast<float>(noise.next());
+        inRe[n] = re[n];
+        inIm[n] = im[n];
+    }
+    fft.forward(re, im);
+    fft.tail(lateRe, lateIm, tailRe, tailIm);
+    double off = 0.0, tailOff = 0.0;
+    for (std::size_t k = 0; k < N; ++k) {
+        double sumRe = 0.0, sumIm = 0.0;
+        for (std::size_t n = 0; n < N; ++n) {
+            const double angle = -2.0 * 3.14159265358979323846 * static_cast<double>((k * n) % N) / static_cast<double>(N);
+            sumRe += inRe[n] * std::cos(angle) - inIm[n] * std::sin(angle);
+            sumIm += inRe[n] * std::sin(angle) + inIm[n] * std::cos(angle);
+        }
+        off = std::max({off, std::fabs(re[k] - sumRe), std::fabs(im[k] - sumIm)});
+        if (k >= N - N / 4) {
+            const std::size_t t = k - (N - N / 4);
+            tailOff = std::max({tailOff, std::fabs(tailRe[t] - sumRe), std::fabs(tailIm[t] - sumIm)});
+        }
+    }
+    const double allowed = 2e-6 * std::sqrt(static_cast<double>(N));
+    CHECK(off < allowed, "forward of " + std::to_string(N) + ": " + std::to_string(off));
+    CHECK(tailOff < allowed, "tail of " + std::to_string(N) + ": " + std::to_string(tailOff));
+}
+
 int main() {
+    test_the_transform<16>();
+    test_the_transform<32>();
+    test_the_transform<512>();
+    test_the_transform<1024>();
     test_the_parts_add_up_to_the_delayed_input();
     test_sources_go_where_they_were_panned();
     test_centre_amount_leaves_the_middle_in_place();

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "Fft.hpp"
+#include "Float4.hpp"
 #include "IntegerResampler.hpp"
 
 namespace roomcut {
@@ -94,20 +95,22 @@ public:
 
     inline void process(double left, double right, SceneFrame& scene) {
         const float l = static_cast<float>(left), r = static_cast<float>(right);
-        delayL_[delayAt_] = l;
-        delayR_[delayAt_] = r;
-        delayAt_ = delayAt_ + 1 < delayL_.size() ? delayAt_ + 1 : 0;
-        scene.dryL = delayL_[delayAt_];
-        scene.dryR = delayR_[delayAt_];
-
         if (factor_ == 1) {
             float centre, ambL, ambR;
             step(l, r, centre, ambL, ambR);
             scene.centre = centre;
             scene.ambienceL = ambL;
             scene.ambienceR = ambR;
+            scene.dryL = inL_[inAt_ + kWindow - kSynthesis];
+            scene.dryR = inR_[inAt_ + kWindow - kSynthesis];
             return;
         }
+        delayL_[delayAt_] = l;
+        delayR_[delayAt_] = r;
+        delayAt_ = delayAt_ + 1 < delayL_.size() ? delayAt_ + 1 : 0;
+        scene.dryL = delayL_[delayAt_];
+        scene.dryR = delayR_[delayAt_];
+
         // The decimator hands out its sample on the first of every `factor_`
         // frames, and the interpolator turns it into that frame and the next.
         const float* in[2] = {&l, &r};
@@ -199,20 +202,17 @@ private:
         fft_.forward(re_, im_);
         re_[kWindow] = re_[0];
         im_[kWindow] = im_[0];
-        for (std::size_t k = 0; k < kBins; ++k) {
-            const float reK = re_[k], imK = im_[k], reM = re_[kWindow - k], imM = im_[kWindow - k];
-            const float lRe = 0.5f * (reK + reM), lIm = 0.5f * (imK - imM);
-            const float rRe = 0.5f * (imK + imM), rIm = 0.5f * (reM - reK);
-            lRe_[k] = lRe; lIm_[k] = lIm;
-            rRe_[k] = rRe; rIm_[k] = rIm;
-            powerL_[k] = lRe * lRe + lIm * lIm;
-            powerR_[k] = rRe * rRe + rIm * rIm;
-            cross_[k] = lRe * rRe + lIm * rIm;
-        }
+        constexpr std::size_t half = kWindow / 2;
+        for (std::size_t k = 0; k < half; k += 4)
+            separate(k, load4(re_ + k), load4(im_ + k), reversed(load4(re_ + kWindow - k - 3)), reversed(load4(im_ + kWindow - k - 3)));
+        lRe_[half] = re_[half];
+        rRe_[half] = im_[half];
+        lIm_[half] = rIm_[half] = 0.0f;
+        powerL_[half] = lRe_[half] * lRe_[half];
+        powerR_[half] = rRe_[half] * rRe_[half];
+        cross_[half] = lRe_[half] * rRe_[half];
         float ll[kBands], rr[kBands], lr[kBands];
-        gather(powerL_, ll);
-        gather(powerR_, rr);
-        gather(cross_, lr);
+        gather(ll, rr, lr);
         SceneShares now;
         for (std::size_t b = 0; b < kBands; ++b) {
             const SceneShares band = steer(band_[b], ll[b], rr[b], lr[b]);
@@ -225,81 +225,111 @@ private:
         shares_.ambience += shareA_ * (now.ambience - shares_.ambience);
         shares_.centre += shareA_ * (now.centre - shares_.centre);
 
-        for (std::size_t b = 0; b + 1 < kBands; ++b) {
-            const Band a = band_[b], z = band_[b + 1];
-            const Band rise{0.0f, 0.0f, 0.0f, z.centreL - a.centreL, z.centreR - a.centreR,
-                            z.ownL - a.ownL, z.crossed - a.crossed, z.ownR - a.ownR};
-            for (std::size_t k = runStart_[b]; k < runStart_[b + 1]; ++k) {
-                const float up = upperShare_[k];
-                const float cL = a.centreL + up * rise.centreL, cR = a.centreR + up * rise.centreR;
-                const float own = a.ownL + up * rise.ownL, ownR = a.ownR + up * rise.ownR;
-                const float crossed = a.crossed + up * rise.crossed;
-                const float lRe = lRe_[k], lIm = lIm_[k], rRe = rRe_[k], rIm = rIm_[k];
-                cRe_[k] = cL * lRe + cR * rRe;
-                cIm_[k] = cL * lIm + cR * rIm;
-                aRe_[k] = own * lRe + crossed * rRe;
-                aIm_[k] = own * lIm + crossed * rIm;
-                bRe_[k] = crossed * lRe + ownR * rRe;
-                bIm_[k] = crossed * lIm + ownR * rIm;
-            }
-        }
         // Centre and left ambience share one inverse, right ambience has a half
         // size one of its own.
-        for (std::size_t k = 0; k < kBins; ++k) {
-            const float cRe = cRe_[k], cIm = cIm_[k], aRe = aRe_[k], aIm = aIm_[k];
-            re_[kWindow - k] = cRe + aIm;
-            im_[kWindow - k] = aRe - cIm;
+        for (std::size_t b = 0; b + 1 < kBands; ++b) {
+            const std::size_t from = runStart_[b], to = std::min(runStart_[b + 1], half);
+            if (from >= to) continue;
+            const Slope slope(band_[b], band_[b + 1]);
+            std::size_t k = from;
+            for (; k + 4 <= to; k += 4) apply(slope, k);
+            // Past a run shorter than four the next one writes over it.
+            if (k < to) apply(slope, to - from < 4 ? k : to - 4);
         }
-        for (std::size_t k = 0; k < kBins; ++k) {
-            re_[k] = cRe_[k] - aIm_[k];
-            im_[k] = cIm_[k] + aRe_[k];
-        }
-        fft_.forward(im_, re_);      // swapped arrays: the inverse
-        constexpr std::size_t half = kWindow / 2;
-        for (std::size_t k = 0; k < half; ++k) {
-            const float evenRe = bRe_[k] + bRe_[half - k], evenIm = bIm_[k] - bIm_[half - k];
-            const float oddRe = bRe_[k] - bRe_[half - k], oddIm = bIm_[k] + bIm_[half - k];
-            re2_[k] = evenRe - (oddRe * turnIm_[k] + oddIm * turnRe_[k]);
-            im2_[k] = evenIm + (oddRe * turnRe_[k] - oddIm * turnIm_[k]);
-        }
-        halfFft_.forward(im2_, re2_);
+        const Band& last = band_[kBands - 1];
+        const float cRe = last.centreL * lRe_[half] + last.centreR * rRe_[half];
+        re_[half] = cRe;
+        im_[half] = last.ownL * lRe_[half] + last.crossed * rRe_[half];
+        bRe_[half] = last.crossed * lRe_[half] + last.ownR * rRe_[half];
+        bIm_[half] = 0.0f;
+        float low[2][kSynthesis];
+        fft_.tail(im_, re_, low[1], low[0]);      // swapped arrays: the inverse
+        overlap(0, low[0]);
+        overlap(1, low[1]);
 
-        // Overlap-add of the last kSynthesis samples; the first half is final.
-        constexpr std::size_t from = kWindow - kSynthesis;
-        overlap(0, re_ + from);
-        overlap(1, im_ + from);
-        float right[kSynthesis];
+        for (std::size_t k = 0; k < half; k += 4) {
+            const Float4 re = load4(bRe_ + k), im = load4(bIm_ + k);
+            const Float4 mirrorRe = reversed(load4(bRe_ + half - k - 3)), mirrorIm = reversed(load4(bIm_ + half - k - 3));
+            const Float4 turnRe = load4(turnRe_ + k), turnIm = load4(turnIm_ + k);
+            const Float4 evenRe = re + mirrorRe, evenIm = im - mirrorIm;
+            const Float4 oddRe = re - mirrorRe, oddIm = im + mirrorIm;
+            store4(re2_ + k, evenRe - (oddRe * turnIm + oddIm * turnRe));
+            store4(im2_ + k, evenIm + (oddRe * turnRe - oddIm * turnIm));
+        }
+        float even[kSynthesis / 2], odd[kSynthesis / 2], right[kSynthesis];
+        halfFft_.tail(im2_, re2_, odd, even);
         for (std::size_t n = 0; n < kSynthesis / 2; ++n) {
-            right[2 * n] = re2_[from / 2 + n];
-            right[2 * n + 1] = im2_[from / 2 + n];
+            right[2 * n] = even[n];
+            right[2 * n + 1] = odd[n];
         }
         overlap(2, right);
     }
 
+    // Bins k to k + 3 of the two channels out of one transform.
+    inline void separate(std::size_t k, Float4 re, Float4 im, Float4 mirrorRe, Float4 mirrorIm) {
+        const Float4 lRe = 0.5f * (re + mirrorRe), lIm = 0.5f * (im - mirrorIm);
+        const Float4 rRe = 0.5f * (im + mirrorIm), rIm = 0.5f * (mirrorRe - re);
+        store4(lRe_ + k, lRe);
+        store4(lIm_ + k, lIm);
+        store4(rRe_ + k, rRe);
+        store4(rIm_ + k, rIm);
+        store4(powerL_ + k, lRe * lRe + lIm * lIm);
+        store4(powerR_ + k, rRe * rRe + rIm * rIm);
+        store4(cross_ + k, lRe * rRe + lIm * rIm);
+    }
+
+    // The gains from one band to the next.
+    struct Slope {
+        float centreL, centreR, ownL, crossed, ownR;
+        float centreLUp, centreRUp, ownLUp, crossedUp, ownRUp;
+        Slope(const Band& a, const Band& z)
+            : centreL(a.centreL), centreR(a.centreR), ownL(a.ownL), crossed(a.crossed), ownR(a.ownR),
+              centreLUp(z.centreL - a.centreL), centreRUp(z.centreR - a.centreR), ownLUp(z.ownL - a.ownL),
+              crossedUp(z.crossed - a.crossed), ownRUp(z.ownR - a.ownR) {}
+    };
+    inline void apply(const Slope& g, std::size_t k) {
+        const Float4 up = load4(upperShare_ + k);
+        const Float4 lRe = load4(lRe_ + k), lIm = load4(lIm_ + k), rRe = load4(rRe_ + k), rIm = load4(rIm_ + k);
+        const Float4 centreL = g.centreL + up * g.centreLUp, centreR = g.centreR + up * g.centreRUp;
+        const Float4 ownL = g.ownL + up * g.ownLUp, ownR = g.ownR + up * g.ownRUp, crossed = g.crossed + up * g.crossedUp;
+        const Float4 cRe = centreL * lRe + centreR * rRe, cIm = centreL * lIm + centreR * rIm;
+        const Float4 aRe = ownL * lRe + crossed * rRe, aIm = ownL * lIm + crossed * rIm;
+        store4(re_ + k, cRe - aIm);
+        store4(im_ + k, cIm + aRe);
+        store4(re_ + kWindow - k - 3, reversed(cRe + aIm));
+        store4(im_ + kWindow - k - 3, reversed(aRe - cIm));
+        store4(bRe_ + k, crossed * lRe + ownR * rRe);
+        store4(bIm_ + k, crossed * lIm + ownR * rIm);
+    }
+
+    // Overlap-add of the last kSynthesis samples; the first half is final.
     inline void overlap(std::size_t c, const float* source) {
         for (std::size_t n = 0; n < kHop; ++n) out_[c][n] = tail_[c][n] + source[n] * synthesis_[n];
         for (std::size_t n = 0; n < kHop; ++n) tail_[c][n] = source[n + kHop] * synthesis_[n + kHop];
     }
 
     // Sums the bins into the bands, each bin shared between its two.
-    inline void gather(const float* bins, float* bands) const {
-        std::fill(bands, bands + kBands, 0.0f);
+    inline void gather(float* ll, float* rr, float* lr) const {
+        static constexpr float kFirst[4][4] = {{1, 1, 1, 1}, {1, 0, 0, 0}, {1, 1, 0, 0}, {1, 1, 1, 0}};
+        const Float4 none = {0.0f, 0.0f, 0.0f, 0.0f};
+        ll[0] = rr[0] = lr[0] = 0.0f;
         for (std::size_t b = 0; b + 1 < kBands; ++b) {
-            float all[4] = {}, upper[4] = {};
-            std::size_t k = runStart_[b];
+            Float4 all[3] = {none, none, none}, upper[3] = {none, none, none};
             const std::size_t end = runStart_[b + 1];
-            for (; k + 4 <= end; k += 4)
-                for (std::size_t i = 0; i < 4; ++i) {
-                    all[i] += bins[k + i];
-                    upper[i] += bins[k + i] * upperShare_[k + i];
+            for (std::size_t k = runStart_[b]; k < end; k += 4) {
+                const Float4 in = load4(kFirst[k + 4 <= end ? 0 : end - k]), up = load4(upperShare_ + k);
+                const Float4 power[3] = {in * load4(powerL_ + k), in * load4(powerR_ + k), in * load4(cross_ + k)};
+                for (std::size_t i = 0; i < 3; ++i) {
+                    all[i] += power[i];
+                    upper[i] += power[i] * up;
                 }
-            for (; k < end; ++k) {
-                all[0] += bins[k];
-                upper[0] += bins[k] * upperShare_[k];
             }
-            const float sum = (all[0] + all[1]) + (all[2] + all[3]), up = (upper[0] + upper[1]) + (upper[2] + upper[3]);
-            bands[b] += sum - up;
-            bands[b + 1] += up;
+            float* const bands[3] = {ll, rr, lr};
+            for (std::size_t i = 0; i < 3; ++i) {
+                const float above = sum(upper[i]);
+                bands[i][b] += sum(all[i]) - above;
+                bands[i][b + 1] = above;
+            }
         }
     }
 
@@ -348,7 +378,7 @@ private:
     float turnRe_[kWindow / 2] = {}, turnIm_[kWindow / 2] = {};   // e^{+2 pi j k / kWindow}
     float analysis_[kWindow] = {}, synthesis_[kSynthesis] = {};
     std::size_t runStart_[kBands] = {};
-    float upperShare_[kBins] = {};
+    float upperShare_[kBins + 3] = {};
     float covarianceA_ = 0.1f, gainA_ = 0.2f, centreAmount_ = 1.0f;
     Band band_[kBands]{};
     SceneShares shares_{};
@@ -357,8 +387,8 @@ private:
     float inL_[2 * kWindow] = {}, inR_[2 * kWindow] = {};         // the last kWindow samples, twice over
     float re_[kWindow + 1] = {}, im_[kWindow + 1] = {}, re2_[kWindow / 2] = {}, im2_[kWindow / 2] = {};
     float lRe_[kBins] = {}, lIm_[kBins] = {}, rRe_[kBins] = {}, rIm_[kBins] = {};
-    float powerL_[kBins] = {}, powerR_[kBins] = {}, cross_[kBins] = {};
-    float cRe_[kBins] = {}, cIm_[kBins] = {}, aRe_[kBins] = {}, aIm_[kBins] = {}, bRe_[kBins] = {}, bIm_[kBins] = {};
+    float powerL_[kBins + 3] = {}, powerR_[kBins + 3] = {}, cross_[kBins + 3] = {};
+    float bRe_[kBins + 3] = {}, bIm_[kBins + 3] = {};
     float out_[3][kHop] = {}, tail_[3][kHop] = {};
     std::size_t inAt_ = 0, outAt_ = 0, sinceHop_ = 0;
 };
