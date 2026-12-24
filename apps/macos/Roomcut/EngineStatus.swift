@@ -21,6 +21,10 @@ public struct EngineStatus {
     public static let upmixCapability = UInt32(ROOMCUT_CLIENT_CAP_UPMIX)
     public static let headTrackingCapability = UInt32(ROOMCUT_CLIENT_CAP_HEAD_TRACKING)
     public static let bedRendererCapability = UInt32(ROOMCUT_CLIENT_CAP_BED_RENDERER)
+    public static let speakerStageCapability = UInt32(ROOMCUT_CLIENT_CAP_SPEAKER_STAGE)
+    public static let loudnessCapability = UInt32(ROOMCUT_CLIENT_CAP_LOUDNESS)
+    public static let linearPhaseCapability = UInt32(ROOMCUT_CLIENT_CAP_LINEAR_PHASE)
+    public static let trackGainCapability = UInt32(ROOMCUT_CLIENT_CAP_TRACK_GAIN)
     public static let spatialSuspensionCapability = UInt32(ROOMCUT_CLIENT_CAP_SUSPEND_SPATIAL)
 
     public var reachable = false
@@ -37,6 +41,15 @@ public struct EngineStatus {
     public var keepDefault = false
     public var capabilities: UInt32 = 0
     public var volumeBoost = 1.0
+    // Degrees between the two speakers, seen by the listener.
+    public var speakerAngle = 44.0
+    public var loudnessOn = false
+    // Volume below which it compensates.
+    public var loudnessReference = 1.0
+    public var linearPhase = false
+    public var trackGainOn = false
+    public var trackGainTarget = -16.0   // LUFS
+    public var trackGainTrack: UInt64 = 0
     // What the engine adds on purpose. 0 means an engine that doesn't report it.
     public var engineLatencyMs = 0.0
     // The headphone bed renderer the engine has attached right now. False on an
@@ -86,6 +99,11 @@ public struct EngineStatus {
     }
 
     public var supportsSpatialSuspension: Bool { capabilities & Self.spatialSuspensionCapability != 0 }
+    // 3D on speakers, Auto on both outputs, and the speaker angle.
+    public var supportsSpeakerStage: Bool { capabilities & Self.speakerStageCapability != 0 }
+    public var supportsLoudness: Bool { capabilities & Self.loudnessCapability != 0 }
+    public var supportsLinearPhase: Bool { capabilities & Self.linearPhaseCapability != 0 }
+    public var supportsTrackGain: Bool { capabilities & Self.trackGainCapability != 0 }
     public var supportsBedRenderer: Bool {
         (capabilities & Self.bedRendererCapability) != 0
     }

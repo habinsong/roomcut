@@ -77,6 +77,25 @@ static void requestBoundaries() {
     badSuspend = suspend; badSuspend.raw.header.msgh_size -= 4;
     CHECK(!roomcut::normalizeControlRequest(badSuspend), "a truncated suspension is rejected");
 
+    auto angle = request(ROOMCUT_MSG_SET_SPEAKER_ANGLE, sizeof(RoomcutSetSpeakerAngleRequest));
+    angle.setSpeakerAngle.degrees = 30.0;
+    CHECK(roomcut::normalizeControlRequest(angle), "a speaker angle is accepted");
+    auto badAngle = angle; badAngle.setSpeakerAngle.degrees = std::nan("");
+    CHECK(!roomcut::normalizeControlRequest(badAngle), "a non-finite speaker angle is rejected");
+    badAngle = angle; badAngle.raw.header.msgh_size -= 8;
+    CHECK(!roomcut::normalizeControlRequest(badAngle), "a truncated speaker angle is rejected");
+
+    auto loudness = request(ROOMCUT_MSG_SET_LOUDNESS, sizeof(RoomcutSetLoudnessRequest));
+    loudness.setLoudness.on = 1;
+    loudness.setLoudness.reference = 0.5;
+    CHECK(roomcut::normalizeControlRequest(loudness), "a loudness setting is accepted");
+    auto badLoudness = loudness; badLoudness.setLoudness.on = 2;
+    CHECK(!roomcut::normalizeControlRequest(badLoudness), "a loudness switch that is neither on nor off is rejected");
+    badLoudness = loudness; badLoudness.setLoudness.reference = std::nan("");
+    CHECK(!roomcut::normalizeControlRequest(badLoudness), "a non-finite loudness reference is rejected");
+    badLoudness = loudness; badLoudness.raw.header.msgh_size -= 8;
+    CHECK(!roomcut::normalizeControlRequest(badLoudness), "a truncated loudness setting is rejected");
+
     // Listening-test burst: the length and level reach the render thread as
     // they are, so both are held to their ranges here. Any channel is allowed —
     // one outside 0-6 is how a burst is stopped.
@@ -209,6 +228,33 @@ static void replyBoundaries() {
     CHECK(roomcut::normalizeControlReply(preCheck, ROOMCUT_MSG_STATE), "a state reply before output checks remains readable");
     CHECK(preCheck.stateReply.unusableOutputCount == 0 && preCheck.stateReply.checkingOutputUID[0] == '\0',
           "and names no unusable or checking output rather than trailer bytes");
+
+    auto linear = request(ROOMCUT_MSG_SET_LINEAR_PHASE, sizeof(RoomcutSetLinearPhaseRequest));
+    linear.setLinearPhase.on = 1;
+    CHECK(roomcut::normalizeControlRequest(linear), "a linear phase switch is accepted");
+    linear.setLinearPhase.on = 2;
+    CHECK(!roomcut::normalizeControlRequest(linear), "one that is neither on nor off is rejected");
+
+    auto track = request(ROOMCUT_MSG_SET_TRACK_GAIN, sizeof(RoomcutSetTrackGainRequest));
+    track.setTrackGain.on = 1;
+    track.setTrackGain.target = -16.0;
+    track.setTrackGain.expected = -12.0;
+    CHECK(roomcut::normalizeControlRequest(track), "a track is accepted");
+    auto badTrack = track; badTrack.setTrackGain.expected = std::nan("");
+    CHECK(!roomcut::normalizeControlRequest(badTrack), "a non-finite loudness is rejected");
+    badTrack = track; badTrack.setTrackGain.basis = 4;
+    CHECK(!roomcut::normalizeControlRequest(badTrack), "an unknown basis is rejected");
+    badTrack = track; badTrack.raw.header.msgh_size -= 8;
+    CHECK(!roomcut::normalizeControlRequest(badTrack), "a truncated track is rejected");
+
+    auto preAngle = request(ROOMCUT_MSG_STATE, offsetof(RoomcutStateReply, speakerAngle));
+    preAngle.raw.header.msgh_bits = 0;
+    preAngle.raw.header.msgh_remote_port = MACH_PORT_NULL;
+    std::memcpy(reinterpret_cast<char*>(&preAngle) + preAngle.raw.header.msgh_size, &trailer, sizeof(trailer));
+    CHECK(roomcut::normalizeControlReply(preAngle, ROOMCUT_MSG_STATE), "a state reply before the speaker angle remains readable");
+    CHECK(preAngle.stateReply.loudnessOn == 0 && preAngle.stateReply.loudnessReference == 0, "nor a loudness setting");
+    CHECK(preAngle.stateReply.linearPhase == 0 && preAngle.stateReply.trackGainOn == 0 && preAngle.stateReply.trackGainTarget == 0, "nor a track gain");
+    CHECK(preAngle.stateReply.speakerAngle == 0, "and reports no angle rather than trailer bytes");
 
     auto checked = request(ROOMCUT_MSG_STATE, sizeof(RoomcutStateReply));
     checked.raw.header.msgh_bits = 0;

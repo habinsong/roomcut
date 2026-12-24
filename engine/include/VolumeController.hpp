@@ -17,6 +17,9 @@ public:
     void setBoost(float boost);
     float boost() const;
     float renderGain() const;
+    // Below full volume, dB, whoever applies it; boost counts against it. Mute
+    // and a silent slider keep the last value.
+    float attenuationDb() const;
     void poll();
     void refresh();
     void stop();

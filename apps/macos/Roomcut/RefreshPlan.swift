@@ -98,6 +98,13 @@ public enum RefreshPlanner {
             || previous.capabilities != next.capabilities
             || previous.volumeBoost != next.volumeBoost
             || previous.engineLatencyMs != next.engineLatencyMs
+            || previous.speakerAngle != next.speakerAngle
+            || previous.loudnessOn != next.loudnessOn
+            || previous.loudnessReference != next.loudnessReference
+            || previous.linearPhase != next.linearPhase
+            || previous.trackGainOn != next.trackGainOn
+            || previous.trackGainTarget != next.trackGainTarget
+            || previous.trackGainTrack != next.trackGainTrack
             // Whether Apple's renderer is attached decides which controls exist.
             // How much of the bed it renders at this instant is not published:
             // it moves through every 20 ms hand-over and would redraw the tab.

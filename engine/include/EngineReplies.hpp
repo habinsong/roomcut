@@ -20,7 +20,15 @@ struct EngineStatusSnapshot {
     std::string outputDeviceUID;
     bool keepDefault = false;
     double volumeBoost = 1;
-    double engineLatencyMs = 0;   // limiter look-ahead + resampler group delay
+    double engineLatencyMs = 0;   // look-ahead, resampler, speaker stage: see RenderPipeline
+    double speakerAngle = 0;
+    bool loudnessOn = false;
+    double loudnessReference = 1;
+    float loudnessDepthDb = 0;
+    bool linearPhase = false, trackGainOn = false;
+    double trackGainTarget = 0;
+    uint64_t trackGainTrack = 0;
+    float trackGainDb = 0;
     bool bedRendererAttached = false, bedPersonalizedHrtf = false;
     float bedExternalGain = 0, bedUnitRate = 0;
     std::vector<std::string> unusableOutputUIDs;   // outputs that would not start

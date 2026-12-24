@@ -256,7 +256,11 @@ static void replyProjection() {
     runtime.manualBypass = true; runtime.outputDeviceUID = "stale-device";
     runtime.framesRendered = (1ull << 40) + 17; runtime.ringUnderruns = 29;
     runtime.limiterReductionDb = 2.5f; runtime.renderPeak = 0.375f;
+    runtime.linearPhase = runtime.trackGainOn = true;
+    runtime.trackGainTarget = -14; runtime.trackGainTrack = ~0ull; runtime.trackGainDb = -3.5f;
     const auto state = makeStateReply(sound, runtime);
+    CHECK(state.linearPhase == 1 && state.trackGainOn == 1 && state.trackGainTarget == -14 && state.trackGainTrack == ~0ull
+          && state.trackGainDb == -3.5f, "playback settings reach the wire");
     CHECK(state.state == ROOMCUT_STATE_BYPASS && state.manualBypass && !state.outputDeviceUID[0], "stopped output omits stale UID and running bypass is projected");
     CHECK(state.framesRendered == runtime.framesRendered && state.ringUnderruns == 29 &&
           state.limiterGainReductionDb == 2.5f && state.renderPeak == 0.375f, "meter and 64-bit counters retain their wire values");

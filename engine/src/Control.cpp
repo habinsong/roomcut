@@ -140,6 +140,60 @@ kern_return_t controlSetKeepDefault(mach_port_t servicePort, bool on,
     return KERN_SUCCESS;
 }
 
+kern_return_t controlSetSpeakerAngle(mach_port_t servicePort, double degrees,
+                                     uint32_t timeoutMs, uint32_t* outStatus) {
+    RoomcutSetSpeakerAngleRequest req;
+    std::memset(&req, 0, sizeof(req));
+    req.msgType = ROOMCUT_MSG_SET_SPEAKER_ANGLE;
+    req.degrees = degrees;
+    RoomcutControlMsgBuffer buf;
+    const kern_return_t kr = requestReply(servicePort, &req.header, sizeof(req),
+                                          ROOMCUT_MSG_SET_SPEAKER_ANGLE, &buf, timeoutMs);
+    if (kr != KERN_SUCCESS) return kr;
+    if (buf.reply.msgType != ROOMCUT_MSG_SET_SPEAKER_ANGLE) return KERN_FAILURE;
+    if (outStatus) *outStatus = buf.reply.status;
+    return KERN_SUCCESS;
+}
+
+kern_return_t controlSetLoudness(mach_port_t servicePort, bool on, double reference,
+                                 uint32_t timeoutMs, uint32_t* outStatus) {
+    RoomcutSetLoudnessRequest req;
+    std::memset(&req, 0, sizeof(req));
+    req.msgType = ROOMCUT_MSG_SET_LOUDNESS;
+    req.on = on ? 1u : 0u;
+    req.reference = reference;
+    RoomcutControlMsgBuffer buf;
+    const kern_return_t kr = requestReply(servicePort, &req.header, sizeof(req),
+                                          ROOMCUT_MSG_SET_LOUDNESS, &buf, timeoutMs);
+    if (kr != KERN_SUCCESS) return kr;
+    if (buf.reply.msgType != ROOMCUT_MSG_SET_LOUDNESS) return KERN_FAILURE;
+    if (outStatus) *outStatus = buf.reply.status;
+    return KERN_SUCCESS;
+}
+
+kern_return_t controlSetLinearPhase(mach_port_t servicePort, bool on,
+                                    uint32_t timeoutMs, uint32_t* outStatus) {
+    RoomcutSetLinearPhaseRequest req;
+    std::memset(&req, 0, sizeof(req));
+    req.msgType = ROOMCUT_MSG_SET_LINEAR_PHASE;
+    req.on = on ? 1u : 0u;
+    RoomcutControlMsgBuffer buf;
+    const kern_return_t kr = requestReply(servicePort, &req.header, sizeof(req),
+                                          ROOMCUT_MSG_SET_LINEAR_PHASE, &buf, timeoutMs);
+    if (kr == KERN_SUCCESS && outStatus) *outStatus = buf.reply.status;
+    return kr;
+}
+
+kern_return_t controlSetTrackGain(mach_port_t servicePort, RoomcutSetTrackGainRequest request,
+                                  uint32_t timeoutMs, RoomcutTrackGainReply* outReply) {
+    request.msgType = ROOMCUT_MSG_SET_TRACK_GAIN;
+    RoomcutControlMsgBuffer buf;
+    const kern_return_t kr = requestReply(servicePort, &request.header, sizeof(request),
+                                          ROOMCUT_MSG_SET_TRACK_GAIN, &buf, timeoutMs);
+    if (kr == KERN_SUCCESS && outReply) *outReply = buf.trackGainReply;
+    return kr;
+}
+
 kern_return_t controlSetVolumeBoost(mach_port_t servicePort, double boost,
                                     uint32_t timeoutMs, uint32_t* outStatus) {
     RoomcutSetVolumeBoostRequest req;
@@ -409,6 +463,19 @@ kern_return_t controlReplyAck(const mach_msg_header_t& requestHeader,
     reply.msgType                 = msgType;
     reply.status                  = status;
 
+    return mach_msg(&reply.header, MACH_SEND_MSG, sizeof(reply), 0,
+                    MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
+kern_return_t controlReplyTrackGain(const RoomcutSetTrackGainRequest& request, RoomcutTrackGainReply reply) {
+    const mach_port_t replyPort = request.header.msgh_remote_port;
+    if (replyPort == MACH_PORT_NULL) return KERN_INVALID_ARGUMENT;
+    reply.header.msgh_bits        = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    reply.header.msgh_size        = sizeof(reply);
+    reply.header.msgh_remote_port = replyPort;
+    reply.header.msgh_local_port  = MACH_PORT_NULL;
+    reply.header.msgh_id          = ROOMCUT_MSG_SET_TRACK_GAIN;
+    reply.msgType                 = ROOMCUT_MSG_SET_TRACK_GAIN;
     return mach_msg(&reply.header, MACH_SEND_MSG, sizeof(reply), 0,
                     MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
 }

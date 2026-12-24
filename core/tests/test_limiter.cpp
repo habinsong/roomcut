@@ -119,7 +119,88 @@ static void test_ceiling_adjustable_not_disablable() {
     CHECK(maxOut <= ceil + 1e-4, "adjusted -6dB ceiling is respected");
 }
 
+// Steady tones under 6 dB of reduction are turned down, not reshaped.
+static void test_low_tones_stay_clean() {
+    for (double hz : {40.0, 60.0, 100.0}) {
+        Limiter lim;
+        lim.prepare(kFs, 2.0, 0.0, 100.0, 2);
+        const double w = 2.0 * M_PI * hz / kFs;
+        const int start = 48000, count = 48000;
+        double c = 0.0, s = 0.0, energy = 0.0;
+        for (int n = 0; n < start + count; ++n) {
+            float frame[2] = {(float)(2.0 * std::sin(w * n)), (float)(2.0 * std::sin(w * n))};
+            lim.processFrame(frame);
+            if (n < start) continue;
+            c += frame[0] * std::cos(w * n);
+            s += frame[0] * std::sin(w * n);
+            energy += (double)frame[0] * frame[0];
+        }
+        const double tone = 2.0 * (c * c + s * s) / count;
+        const double db = 10.0 * std::log10(std::max(energy - tone, 1e-15) / tone);
+        printf("  %.0f Hz +6 dB: distortion %.1f dB\n", hz, db);
+        CHECK(db < -80.0, "a low tone is not distorted by the gain riding it");
+    }
+}
+
+// Tones near a quarter of the rate, sampled 45 degrees off their peaks: 3 dB
+// more between the samples than on them.
+static double worstBetween(const std::vector<float>& x) {
+    double most = 0.0;
+    for (std::size_t n = 40; n + 40 < x.size(); ++n)
+        for (int p = 0; p < 8; ++p) {
+            double v = 0.0;
+            for (int k = -32; k <= 32; ++k) {
+                const double t = p / 8.0 - k, window = 0.5 * (1.0 + std::cos(M_PI * t / 33.0));
+                v += x[n + k] * (std::fabs(t) < 1e-9 ? 1.0 : std::sin(M_PI * t) / (M_PI * t)) * window;
+            }
+            most = std::max(most, std::fabs(v));
+        }
+    return most;
+}
+
+static void test_peaks_between_samples() {
+    const int frames = 9600;
+    std::vector<float> in(frames), alone(frames), beside(frames);
+    for (int n = 0; n < frames; ++n) in[n] = (float)(1.41 * std::sin(M_PI * 0.5 * n + M_PI * 0.25));   // samples at 0.997
+    Limiter bare, chained;
+    bare.prepare(kFs, 2.0, 0.0, 100.0, 2);
+    chained.prepare(kFs, 2.0, 0.0, 100.0, 2);
+    bool untouched = true;
+    for (int n = 0; n < frames; ++n) {
+        const float source[2] = {in[n], in[n]};
+        float a[2] = {in[n], in[n]}, b[2] = {in[n], in[n]};
+        bare.processFrame(a);
+        chained.processFrame(b, source);
+        alone[n] = a[0];
+        const int late = n - (int)chained.lookaheadFrames();
+        untouched = untouched && b[0] == (late >= 0 ? in[late] : 0.0f);
+    }
+    const std::vector<float> settled(alone.begin() + 4800, alone.end());
+    const double peak = worstBetween(settled);
+    printf("  peak between samples %.3f\n", peak);
+    CHECK(peak < 1.03, "peaks between the samples meet the ceiling too");
+    CHECK(untouched, "a master's own peaks pass bit for bit");
+}
+
+static void test_returns_to_the_exact_input() {
+    Limiter lim;
+    lim.prepare(kFs, 2.0, 0.0, 50.0, 2);
+    std::vector<float> in;
+    bool exact = true;
+    for (int n = 0; n < 96000; ++n) {
+        const float s = (float)((n < 9600 ? 1.8 : 0.5) * std::sin(0.05 * n));
+        in.push_back(s);
+        float frame[2] = {s, s};
+        lim.processFrame(frame);
+        if (n >= 90000) exact = exact && frame[0] == in[n - lim.lookaheadFrames()];
+    }
+    CHECK(exact, "after a peak the output is the input again, bit for bit");
+}
+
 int main() {
+    test_low_tones_stay_clean();
+    test_peaks_between_samples();
+    test_returns_to_the_exact_input();
     test_never_exceeds_on_loud_sine();
     test_never_exceeds_on_impulses();
     test_low_level_mostly_untouched();

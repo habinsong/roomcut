@@ -13,7 +13,7 @@ final class SpacePresetLibraryTests: XCTestCase {
         status.state = EngineStatus.running
         status.presetId = "flat"
         status.capabilities = EngineStatus.spatialParamsCapability | EngineStatus.virtualRoomCapability
-            | EngineStatus.upmixCapability | EngineStatus.headTrackingCapability
+            | EngineStatus.upmixCapability | EngineStatus.headTrackingCapability | EngineStatus.speakerStageCapability
         let client = FakeEngineClient()
         // Every poll reads the same engine, not a default one after the first.
         client.stateReadHandler = { status }
@@ -26,7 +26,8 @@ final class SpacePresetLibraryTests: XCTestCase {
     func testEachOutputHasItsOwnListStartingFromReference() {
         for headphone in [false, true] {
             let list = SpacePresetLibrary.presets(headphone: headphone)
-            XCTAssertEqual(list.count, 23)
+            XCTAssertEqual(list.count, 24)
+            XCTAssertEqual(SpacePresetLibrary.auto(headphone: headphone).surround, .auto)
             XCTAssertTrue(list.allSatisfy { $0.headphone == headphone })
             XCTAssertEqual(Set(list.map(\.id)).count, list.count, "ids are unique")
             let reference = SpacePresetLibrary.reference(headphone: headphone)
@@ -57,7 +58,6 @@ final class SpacePresetLibraryTests: XCTestCase {
             XCTAssertTrue((0...200).contains(preset.centerFocus), preset.id)
             XCTAssertTrue((0...200).contains(preset.roomReduce), preset.id)
             XCTAssertTrue((0...100).contains(preset.crossfeed), preset.id)
-            if !preset.headphone { XCTAssertNotEqual(preset.surround, .virtual71, "speakers have no 7.1: \(preset.id)") }
         }
     }
 
@@ -69,8 +69,8 @@ final class SpacePresetLibraryTests: XCTestCase {
                     let same = a.surround == b.surround && a.roomType == b.roomType
                         && (a.roomType == 0 || a.roomAmount == b.roomAmount)
                         && a.width == b.width && a.centerFocus == b.centerFocus && a.roomReduce == b.roomReduce
-                        && (a.crossfeed == b.crossfeed || (headphone && a.surround.rawValue >= 2))
-                        && (a.surround.rawValue < 2 || !headphone
+                        && (a.crossfeed == b.crossfeed || a.surround.rawValue >= (headphone ? 2 : 3))
+                        && (a.surround.rawValue < 2
                             || (a.surroundDepth == b.surroundDepth && a.centerWidth == b.centerWidth))
                     XCTAssertFalse(same, "\(a.id) and \(b.id) set the same parameters")
                 }

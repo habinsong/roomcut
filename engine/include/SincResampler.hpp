@@ -8,9 +8,6 @@
 #include <numeric>
 #include <stdexcept>
 #include <vector>
-#if defined(__aarch64__)
-#include <arm_neon.h>
-#endif
 
 namespace roomcut {
 
@@ -175,24 +172,12 @@ private:
     }
 
     double dot(const double* coefficients, const double* samples) const {
+        double s[16] = {};
         std::size_t k = 0;
-#if defined(__aarch64__)
-        float64x2_t a = vdupq_n_f64(0), b = vdupq_n_f64(0);
-        for (; k + 3 < taps_; k += 4) {
-            a = vfmaq_f64(a, vld1q_f64(coefficients + k), vld1q_f64(samples + k));
-            b = vfmaq_f64(b, vld1q_f64(coefficients + k + 2), vld1q_f64(samples + k + 2));
-        }
-        double sum = vaddvq_f64(a) + vaddvq_f64(b);
-#else
-        double a = 0, b = 0, c = 0, d = 0;
-        for (; k + 3 < taps_; k += 4) {
-            a += coefficients[k] * samples[k];
-            b += coefficients[k + 1] * samples[k + 1];
-            c += coefficients[k + 2] * samples[k + 2];
-            d += coefficients[k + 3] * samples[k + 3];
-        }
-        double sum = (a + b) + (c + d);
-#endif
+        for (; k + 16 <= taps_; k += 16)
+            for (std::size_t i = 0; i < 16; ++i) s[i] += coefficients[k + i] * samples[k + i];
+        double sum = 0;
+        for (std::size_t i = 0; i < 16; ++i) sum += s[i];
         for (; k < taps_; ++k) sum += coefficients[k] * samples[k];
         return sum;
     }

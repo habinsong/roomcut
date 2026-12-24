@@ -24,8 +24,9 @@ struct ComparisonMetrics {
 // limiters only attenuates; the output blend therefore remains peak-safe.
 class ComparisonProcessor {
 public:
-    // Both chains are the same shape, so either one answers for the pair.
-    double latencySeconds() const { return chains_[0].latencySeconds(); }
+    // The audible chain's: only its settings decide whether the speaker stage,
+    // and with it the stage's delay, is in use.
+    double latencySeconds() const { return chains_[current_].latencySeconds(); }
 
     // One headphone bed renderer per chain, before prepare(); either may be null.
     // Both chains must carry the same block so an A/B swap cannot shift time.
@@ -83,6 +84,27 @@ public:
         headYawDeg_ = yawDegrees;
         headActive_ = active;
         for (auto& chain : chains_) chain.setHeadPose(yawDegrees, active);
+    }
+
+    // Both chains: see DSPChain::setSpeakerAngle.
+    void setSpeakerAngle(double degrees) {
+        if (speakerAngle_ == degrees) return;
+        speakerAngle_ = degrees;
+        for (auto& chain : chains_) chain.setSpeakerAngle(degrees);
+    }
+
+    // Both chains: see DSPChain::setLoudnessDepth.
+    void setLoudnessDepth(double db) {
+        if (loudnessDepth_ == db) return;
+        loudnessDepth_ = db;
+        for (auto& chain : chains_) chain.setLoudnessDepth(db);
+    }
+
+    // Both chains: see DSPChain::setLinearPhase.
+    void setLinearPhase(bool on) {
+        if (linearPhase_ == on) return;
+        linearPhase_ = on;
+        for (auto& chain : chains_) chain.setLinearPhase(on);
     }
 
     // Both chains, so an A/B swap mid-burst keeps the same burst.
@@ -149,6 +171,9 @@ private:
     std::size_t channels_ = 2, current_ = 0;
     bool bypassed_ = false;
     bool spatialSuspended_ = false;
+    double speakerAngle_ = DSPChain::kDefaultSpeakerAngle;
+    double loudnessDepth_ = 0.0;
+    bool linearPhase_ = false;
     double headYawDeg_ = 0.0;
     bool headActive_ = false;
 };

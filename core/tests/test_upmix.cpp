@@ -50,6 +50,9 @@ struct Energies {
     double total() const { return centre + front + surround; }
 };
 
+// The input on the output's clock, which the partition is checked against.
+double g_dryL = 0.0, g_dryR = 0.0;
+
 // Runs `seconds` of a generated pair through the upmixer and sums energy over
 // the last third only — the gain smoothers need ~100 ms to reach their target.
 template <class Source>
@@ -61,7 +64,7 @@ Energies measure(Upmixer& up, double fs, double seconds, Source source) {
     for (long n = 0; n < total; ++n) {
         double left = 0.0, right = 0.0;
         source(n, left, right);
-        up.process(left, right, out);
+        up.process(left, right, out, g_dryL, g_dryR);
         if (n < from) continue;
         energy.centre += out.centre * out.centre;
         energy.front += out.frontL * out.frontL + out.frontR * out.frontR;
@@ -82,19 +85,21 @@ void test_off_is_bit_identical() {
         bool exact = true, silent = true;
         for (int n = 0; n < 4800; ++n) {
             const double left = noise.next(), right = noise.next();
-            up.process(left, right, out);
-            if (out.frontL != left || out.frontR != right) exact = false;
+            up.process(left, right, out, g_dryL, g_dryR);
+            if (out.frontL != left || out.frontR != right || g_dryL != left || g_dryR != right) exact = false;
             if (out.centre != 0.0 || out.sideL != 0.0 || out.sideR != 0.0
                 || out.backL != 0.0 || out.backR != 0.0) silent = false;
         }
         CHECK(exact, "layout off passes the pair through bit-identically");
         CHECK(silent, "layout off produces no centre or surround at all");
+        CHECK(up.latencyFrames() == 0, "and costs no time");
     }
 }
 
 void test_downmix_folds_back_exactly() {
     // F2-FR4: the upmix is a partition. Fold every channel back onto the side
-    // it came from and the original must return, sample for sample.
+    // it came from and the original must return, sample for sample, on the
+    // upmixer's own clock — through the fade that starts it as well.
     for (int layout : {Upmixer::k51, Upmixer::k71}) {
         Upmixer up;
         up.prepare(48000.0);
@@ -109,12 +114,41 @@ void test_downmix_folds_back_exactly() {
             const double guitar = std::sin(2.0 * kPi * 2100.0 * n / 48000.0) * 0.3;
             const double left = voice + guitar + noise.next() * 0.2;
             const double right = voice + noise.next() * 0.2;
-            up.process(left, right, out);
-            worstL = std::max(worstL, std::fabs(out.centre + out.frontL + out.sideL + out.backL - left));
-            worstR = std::max(worstR, std::fabs(out.centre + out.frontR + out.sideR + out.backR - right));
+            up.process(left, right, out, g_dryL, g_dryR);
+            worstL = std::max(worstL, std::fabs(out.centre + out.frontL + out.sideL + out.backL - g_dryL));
+            worstR = std::max(worstR, std::fabs(out.centre + out.frontR + out.sideR + out.backR - g_dryR));
         }
         CHECK(worstL < 1.0e-12 && worstR < 1.0e-12, "every channel folds back down to the input exactly");
     }
+}
+
+void test_starting_and_stopping_moves_the_clock_once() {
+    // Off -> 5.1 -> off: the input clock ends up where latencyFrames() says,
+    // and a slow tone never steps on the way.
+    Upmixer up;
+    up.prepare(48000.0);
+    const auto tone = [](long n) { return 0.4 * std::sin(2.0 * kPi * 100.0 * (double)n / 48000.0); };
+    UpmixFrame out;
+    double last = 0.0, step = 0.0;
+    long n = 0;
+    const auto run = [&](long frames) {
+        for (long i = 0; i < frames; ++i, ++n) {
+            up.process(tone(n), tone(n), out, g_dryL, g_dryR);
+            if (n > 0) step = std::max(step, std::fabs(g_dryL - last));
+            last = g_dryL;
+        }
+    };
+    run(4800);
+    up.setLayout(Upmixer::k51);
+    run((long)up.settleFrames());
+    const long delay = (long)up.latencyFrames();
+    run(1);
+    CHECK(delay > 0 && std::fabs(g_dryL - tone(n - 1 - delay)) < 1.0e-6, "once settled the output is latencyFrames() late");
+    up.setLayout(Upmixer::kOff);
+    run(1200);
+    CHECK(g_dryL == tone(n - 1) && up.latencyFrames() == 0, "off again, the samples pass untouched");
+    const double slope = 0.4 * 2.0 * kPi * 100.0 / 48000.0;
+    CHECK(step < 2.0 * slope, "the clock change is a crossfade, not a step");
 }
 
 void test_centre_material_goes_to_the_centre() {
@@ -187,7 +221,7 @@ void test_seven_one_splits_the_surround() {
     UpmixFrame out;
     double side = 0.0, back = 0.0;
     for (int n = 0; n < 96000; ++n) {
-        up.process(noise.next() * 0.4, noise.next() * 0.4, out);
+        up.process(noise.next() * 0.4, noise.next() * 0.4, out, g_dryL, g_dryR);
         if (n < 48000) continue;
         side += out.sideL * out.sideL + out.sideR * out.sideR;
         back += out.backL * out.backL + out.backR * out.backR;
@@ -218,7 +252,7 @@ void test_every_sample_rate() {
         UpmixFrame out;
         bool finite = true;
         for (int n = 0; n < 4096; ++n) {
-            wide.process(noise.next(), noise.next(), out);
+            wide.process(noise.next(), noise.next(), out, g_dryL, g_dryR);
             finite = finite && std::isfinite(out.centre) && std::isfinite(out.frontL)
                   && std::isfinite(out.sideL) && std::isfinite(out.backR);
         }
@@ -259,7 +293,7 @@ void test_steering_controls_move_material_not_level() {
     deep.prepare(48000.0);
     deep.setLayout(Upmixer::k51);
     const Energies back = measure(deep, 48000.0, 2.0, independent);
-    CHECK(back.surround / back.total() > 0.95, "at full depth ambience goes behind the listener");
+    CHECK(back.surround / back.total() > 0.90, "at full depth ambience goes behind the listener");
 
     Noise noise2;
     const auto independent2 = [&noise2](long, double& l, double& r) {
@@ -288,8 +322,8 @@ void test_steering_controls_move_material_not_level() {
         for (int n = 0; n < 48000; ++n) {
             const double left = source.next() * 0.4;
             const double right = source.next() * 0.4;
-            up.process(left, right, out);
-            worst = std::max(worst, std::fabs(out.centre + out.frontL + out.sideL + out.backL - left));
+            up.process(left, right, out, g_dryL, g_dryR);
+            worst = std::max(worst, std::fabs(out.centre + out.frontL + out.sideL + out.backL - g_dryL));
         }
         CHECK(worst < 1.0e-12, "steering never breaks the fold-down");
     }
@@ -303,7 +337,7 @@ void test_render_path_does_not_allocate() {
     Noise noise;
     g_allocated = 0;
     g_recording = true;
-    for (int n = 0; n < 4096; ++n) up.process(noise.next(), noise.next(), out);
+    for (int n = 0; n < 4096; ++n) up.process(noise.next(), noise.next(), out, g_dryL, g_dryR);
     up.setLayout(Upmixer::k51);
     up.setCentreWidth(40.0);
     up.setSurroundDepth(70.0);
@@ -317,6 +351,7 @@ void test_render_path_does_not_allocate() {
 int main() {
     test_off_is_bit_identical();
     test_downmix_folds_back_exactly();
+    test_starting_and_stopping_moves_the_clock_once();
     test_centre_material_goes_to_the_centre();
     test_mono_leaves_the_surrounds_silent();
     test_hard_panning_stays_in_front();

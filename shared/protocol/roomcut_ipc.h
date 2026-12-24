@@ -87,7 +87,11 @@ typedef enum {
     ROOMCUT_MSG_GET_COMPARISON = 14,
     ROOMCUT_MSG_SET_HEAD_POSE  = 15, /* app -> engine: live head orientation */
     ROOMCUT_MSG_PROBE_CHANNEL  = 16, /* CLI -> engine: listening-test burst on one upmix channel */
-    ROOMCUT_MSG_SUSPEND_SPATIAL = 17 /* app/CLI -> engine: leave the Space effects out for a while */
+    ROOMCUT_MSG_SUSPEND_SPATIAL = 17, /* app/CLI -> engine: leave the Space effects out for a while */
+    ROOMCUT_MSG_SET_SPEAKER_ANGLE = 18, /* app/CLI -> engine: how far apart the speakers stand */
+    ROOMCUT_MSG_SET_LOUDNESS   = 19, /* app/CLI -> engine: low-volume loudness compensation */
+    ROOMCUT_MSG_SET_LINEAR_PHASE = 20, /* app/CLI -> engine: static EQ bands without phase shift */
+    ROOMCUT_MSG_SET_TRACK_GAIN = 21 /* app/CLI -> engine: one loudness for every track; replies with the last track's level */
 } RoomcutMsgType;
 
 typedef enum {

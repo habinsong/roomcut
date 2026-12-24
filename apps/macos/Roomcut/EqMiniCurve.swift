@@ -79,8 +79,8 @@ struct EqMiniCurve: View, Equatable {
     }
 }
 
-// The full processed EQ response: 10-band + Parametric summed as real RBJ-biquad
-// magnitude (same math the engine uses, via BiquadResponse), offset by preamp. The
+// The full processed EQ response: 10-band + Parametric summed as the engine's
+// own filter magnitude (BiquadResponse), offset by preamp. The
 // 0 dB baseline doubles as the limiter ceiling. (Space is M/S width, not a frequency
 // magnitude, so it lives in the Field view — not on this curve.)
 struct EqResponseCurve: View, Equatable {
@@ -114,10 +114,10 @@ struct EqResponseCurve: View, Equatable {
 
             let n = 140
             var curve = Path()
-            for i in 0...n {
-                let t = Double(i) / Double(n)
-                let f = fLo * pow(fHi / fLo, t)
-                let pt = CGPoint(x: t * size.width, y: yFor(magnitudeDb(at: f)))
+            let steps = (0...n).map { Double($0) / Double(n) }
+            let levels = magnitudeDb(at: steps.map { fLo * pow(fHi / fLo, $0) })
+            for (i, t) in steps.enumerated() {
+                let pt = CGPoint(x: t * size.width, y: yFor(levels[i]))
                 if i == 0 { curve.move(to: pt) } else { curve.addLine(to: pt) }
             }
             var fill = curve
@@ -136,17 +136,11 @@ struct EqResponseCurve: View, Equatable {
         .accessibilityHidden(true)
     }
 
-    private func magnitudeDb(at f: Double) -> Double {
-        var sum = preampDb
-        for i in 0..<min(eqGains.count, EqBands.count) where eqGains[i] != 0 {
-            sum += BiquadResponse.magnitudeDb(
-                band: ParametricBand(enabled: true, type: 0, freqHz: EqBands.centersHz[i],
-                                     gainDb: eqGains[i], q: 1.41),
-                freqHz: f, fs: sampleRate)
+    private func magnitudeDb(at frequencies: [Double]) -> [Double] {
+        let graphic = zip(EqBands.centersHz, eqGains).filter { $0.1 != 0 }.map {
+            ParametricBand(enabled: true, type: 0, freqHz: $0.0, gainDb: $0.1, q: 1.41)
         }
-        for b in parametric where b.enabled {
-            sum += BiquadResponse.magnitudeDb(band: b, freqHz: f, fs: sampleRate)
-        }
-        return sum
+        return BiquadResponse.magnitudeDb(bands: graphic + parametric.filter(\.enabled),
+                                          frequencies: frequencies, fs: sampleRate).map { $0 + preampDb }
     }
 }

@@ -220,7 +220,7 @@ final class SpatialFieldScene {
         for side in [-1.0, 1.0] {
             let strength = s.diffuse * s.gain(side)
             for layer in 0..<layers {
-                arc(from: s.headphone ? 65 : 35, to: s.headphone ? (layers == 2 ? 158 : 133) : 92,
+                arc(from: s.headphone ? 65 : 35, to: s.headphone ? (layers == 2 ? 158 : 133) : (s.surround >= 3 ? 125 : 92),
                     radiusX: 2.2 + Double(layer) * 0.42, radiusZ: 2.2 + Double(layer) * 0.42,
                     centerZ: 0, y: 0.13 + strength * 0.18, side: side,
                     color: blue.withAlphaComponent(strength * 0.8), thickness: 0.025 + strength * 0.055)

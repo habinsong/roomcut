@@ -175,6 +175,66 @@ struct SettingsTab: View {
                     }
                 }
             }
+            if model.loudnessAvailable { loudnessRows }
+            if model.trackGainAvailable { trackGainRows }
+            if model.linearPhaseAvailable { linearPhaseRow }
+        }
+    }
+
+    @ViewBuilder
+    private var trackGainRows: some View {
+        let title = L("곡별 음량 맞춤", "Match Track Loudness", "曲の音量をそろえる", "Volume égal entre titres", "Titel gleich laut")
+        RoomcutRow(title, systemImage: "music.note.list") {
+            settingsSwitch(Binding(get: { model.trackGainOn }, set: { model.setTrackGain($0) }), label: title)
+        }
+        if model.trackGainOn {
+            let target = L("목표 음량", "Target", "目標音量", "Cible", "Ziel")
+            RoomcutRow(target, systemImage: "target") {
+                HStack(spacing: 8) {
+                    Slider(value: Binding(get: { model.trackGainTarget }, set: { model.setTrackGainTarget($0) }),
+                           in: RoomcutViewModel.trackGainTargetRange)
+                        .tint(RoomcutTokens.blue(scheme))
+                        .frame(width: 108)
+                        .accessibilityLabel(target)
+                    Text("\(Int(model.trackGainTarget.rounded())) LUFS")
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary).frame(width: 60, alignment: .trailing)
+                }
+            }
+            let albums = L("앨범 음량 유지", "Keep Album Levels", "アルバム内の音量差を保つ", "Garder l'équilibre des albums", "Albumpegel beibehalten")
+            RoomcutRow(albums, systemImage: "square.stack") {
+                settingsSwitch(Binding(get: { model.keepsAlbumLoudness }, set: { model.setKeepsAlbumLoudness($0) }), label: albums)
+            }
+        }
+    }
+
+    private var linearPhaseRow: some View {
+        let title = L("선형 위상 EQ", "Linear-Phase EQ", "リニアフェーズ EQ", "EQ à phase linéaire", "Linearphasiger EQ")
+        return RoomcutRow(title, systemImage: "waveform.path") {
+            settingsSwitch(Binding(get: { model.linearPhaseOn }, set: { model.setLinearPhase($0) }), label: title)
+        }
+    }
+
+    @ViewBuilder
+    private var loudnessRows: some View {
+        let title = L("작은 음량 보정", "Low-Volume Loudness", "小音量ラウドネス", "Loudness à bas volume", "Loudness bei leiser Wiedergabe")
+        RoomcutRow(title, systemImage: "speaker.wave.1") {
+            settingsSwitch(Binding(get: { model.loudnessOn }, set: { model.setLoudness($0) }), label: title)
+        }
+        if model.loudnessOn {
+            let reference = L("기준 음량", "Reference", "基準音量", "Référence", "Referenz")
+            RoomcutRow(reference, systemImage: "scope") {
+                HStack(spacing: 8) {
+                    Slider(value: Binding(get: { model.loudnessReference }, set: { model.setLoudnessReference($0) }),
+                           in: RoomcutViewModel.loudnessReferenceRange)
+                        .tint(RoomcutTokens.blue(scheme))
+                        .frame(width: 130)
+                        .accessibilityLabel(reference)
+                    Text("\(Int((model.loudnessReference * 100).rounded()))%")
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
+                }
+            }
         }
     }
 

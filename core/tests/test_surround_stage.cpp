@@ -227,14 +227,15 @@ static void test_render_path_does_not_allocate() {
 
 static void test_upmix_keeps_a_centred_source_centred() {
     // A mono programme is all centre channel, and the centre speaker stands
-    // straight ahead — so it must still arrive at both ears identically.
+    // straight ahead — so it must still arrive at both ears alike, to within
+    // the single-precision rounding of the split (-120 dB).
     const Stereo in = source(48000.0, 1.0, false);
     for (int layout : {2, 3}) {
         const Stereo out = render(in, 48000.0, 0.0, true, layout);
         double worst = 0.0;
         for (std::size_t i = 24000; i < out.left.size(); ++i)
             worst = std::max(worst, std::fabs(out.left[i] - out.right[i]));
-        CHECK(worst < 1e-9, "an upmixed mono source stays exactly centred");
+        CHECK(worst < 1e-6, "an upmixed mono source stays exactly centred");
     }
 }
 

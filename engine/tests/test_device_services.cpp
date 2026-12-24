@@ -167,10 +167,13 @@ static void volumeEventsAndFallback() {
         VolumeController volume;
         volume.setSource(10); volume.setTarget(20); volume.setBoost(1.8f);
         CHECK(std::fabs(output(20) - 0.4f) < 1e-6 && volume.renderGain() == 1.8f, "hardware carries volume, render carries boost");
+        CHECK(std::fabs(volume.attenuationDb() + roomcut_volume_scalar_to_db(0.4f) + 20.0f * std::log10(1.8f)) < 1e-4,
+              "attenuation counts the slider and the boost, whoever applies them");
         late = event(10, kAudioDevicePropertyVolumeScalar);
         setSource(10, 0.2f); late->fire();
         CHECK(output(20) == 0.2f, "notification updates hardware without waiting for the control-loop poll");
         setSource(10, 0); late->fire();
+        CHECK(std::fabs(volume.attenuationDb() + roomcut_volume_scalar_to_db(0.2f) + 20.0f * std::log10(1.8f)) < 1e-4, "mute keeps the attenuation it had");
         CHECK(volume.renderGain() == 0, "mute remains silent if another hardware control changes the device level");
         setSource(10, 0.3f); volume.poll();
         CHECK(output(20) == 0.3f, "poll recovers a missed event");

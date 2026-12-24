@@ -42,6 +42,7 @@ struct Device {
     unsigned rateWrites = 0;
 };
 Device real, virtualDevice;
+UInt32 dataSource = 0, terminalType = 0;   // 0 = the property is absent
 AudioDeviceID defaultOutput = realID;
 unsigned defaultWrites = 0, physicalWrites = 0, totalWrites = 0;
 bool failDefault = false, failPhysical = false;
@@ -99,7 +100,7 @@ uint32_t boostStatus = 0;
 double appliedBoost = 1;
 unsigned boostWrites = 0, stateReads = 0;
 void reset() {
-    real = {}; virtualDevice = {};
+    real = {}; virtualDevice = {}; dataSource = terminalType = 0;
     defaultOutput = realID; defaultWrites = physicalWrites = totalWrites = 0;
     appProperties = true; appGains.clear();
     failDefault = failPhysical = false; physicalFormat = availableFormat(48000).mFormat;
@@ -168,6 +169,7 @@ kern_return_t bootstrap_look_up(mach_port_t, const name_t name, mach_port_t* ser
 }
 Boolean AudioObjectHasProperty(AudioObjectID id, const AudioObjectPropertyAddress* address) {
     if (id == streamID && address->mSelector == kAudioStreamPropertyLatency) return true;
+    if (id == streamID && address->mSelector == kAudioStreamPropertyTerminalType) return terminalType != 0;
     auto* d = device(id);
     if (address->mSelector == ROOMCUT_PROPERTY_APP_LIST || address->mSelector == ROOMCUT_PROPERTY_APP_GAINS)
         return d && d->present && id == virtualID && appProperties;
@@ -221,6 +223,9 @@ OSStatus AudioObjectGetPropertyData(AudioObjectID id, const AudioObjectPropertyA
         if (address->mSelector == kAudioStreamPropertyLatency) {
             *static_cast<UInt32*>(output) = 32; *size = sizeof(UInt32); return noErr;
         }
+        if (address->mSelector == kAudioStreamPropertyTerminalType && terminalType) {
+            *static_cast<UInt32*>(output) = terminalType; *size = sizeof(UInt32); return noErr;
+        }
         return kAudioHardwareUnknownPropertyError;
     }
     auto* d = device(id);
@@ -238,6 +243,9 @@ OSStatus AudioObjectGetPropertyData(AudioObjectID id, const AudioObjectPropertyA
         *static_cast<UInt32*>(output) = 16; *size = sizeof(UInt32); return noErr;
     case kAudioDevicePropertyBufferFrameSize:
         *static_cast<UInt32*>(output) = 128; *size = sizeof(UInt32); return noErr;
+    case kAudioDevicePropertyDataSource:
+        if (!dataSource) return kAudioHardwareUnknownPropertyError;
+        *static_cast<UInt32*>(output) = dataSource; *size = sizeof(UInt32); return noErr;
     case kAudioDevicePropertyDeviceUID: case kAudioObjectPropertyName:
         *static_cast<CFStringRef*>(output) = CFStringCreateWithCString(nullptr,
             id == realID ? "test-real" : "RoomcutOutput:test", kCFStringEncodingUTF8);

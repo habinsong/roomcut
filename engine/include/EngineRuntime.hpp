@@ -127,6 +127,21 @@ struct EngineContext {
     // thread reads; never persisted.
     std::atomic<uint32_t>  headYawBits{0};
     std::atomic<bool>      headPoseActive{false};
+    // How far apart the speakers stand (SET_SPEAKER_ANGLE), degrees.
+    std::atomic<float>     speakerAngle{static_cast<float>(DSPChain::kDefaultSpeakerAngle)};
+    // Loudness compensation (SET_LOUDNESS): on, and the volume scalar it starts below.
+    std::atomic<bool>      loudnessOn{false};
+    std::atomic<float>     loudnessReference{1.0f};
+    double currentLoudnessDepthDb() const {
+        return loudnessDepthDb(loudnessOn.load(std::memory_order_relaxed),
+                               loudnessReference.load(std::memory_order_relaxed), volume.attenuationDb());
+    }
+    std::atomic<bool>      linearPhase{false};     // SET_LINEAR_PHASE
+    // SET_TRACK_GAIN: what to render, and what the track measures so far.
+    RealtimeMailbox<TrackGainSettings> trackSettings;    // control → render
+    RealtimeMailbox<TrackLevel> trackLevels;             // render → control
+    TrackGainSettings trackGain;                         // control-owned copy
+    std::atomic<float>     trackGainDb{0.0f};            // render → control
     // The Space effects are left out while mach_absolute_time() is before this
     // (SUSPEND_SPATIAL). Control writes, render reads; never persisted.
     std::atomic<uint64_t>  spatialSuspendedUntil{0};
@@ -142,9 +157,10 @@ struct EngineContext {
     ComparisonMetrics comparisonSnapshot;        // control-owned last received metrics
     std::atomic<uint32_t>  limiterGRBits{0};       // float bits, render → control
 
-    // Latency the engine adds on purpose, in ms. Written by the control thread
-    // when the render pipeline is prepared; read by the same thread for replies.
-    double                 engineLatencyMs = 0;
+    // Latency the engine adds on purpose, in ms. Set when the render pipeline is
+    // prepared and by every render after that: the speaker stage's share comes
+    // and goes with it.
+    std::atomic<float>     engineLatencyMs{0};
 
     // --dump diagnostic: the control thread allocates before output.start();
     // the render thread is the only writer of the contents + frame count.
@@ -229,6 +245,10 @@ void pullRender(void* vctx, float* dst, uint32_t frames, uint32_t channels) {
         std::memcpy(&yaw, &yawBits, sizeof(yaw));
         ctx->render.setHeadPose(yaw, ctx->headPoseActive.load(std::memory_order_relaxed));
     }
+    ctx->render.setSpeakerAngle(ctx->speakerAngle.load(std::memory_order_relaxed));
+    ctx->render.setLoudnessDepth(ctx->currentLoudnessDepthDb());
+    ctx->render.setLinearPhase(ctx->linearPhase.load(std::memory_order_relaxed));
+    if (TrackGainSettings track; ctx->trackSettings.readLatest(track)) ctx->render.setTrackGain(track);
     if (const uint32_t generation = ctx->probeGeneration.load(std::memory_order_relaxed); generation != ctx->probeSeen) {
         ctx->probeSeen = generation;
         const uint32_t secondsBits = ctx->probeSecondsBits.load(std::memory_order_relaxed);
@@ -250,7 +270,10 @@ void pullRender(void* vctx, float* dst, uint32_t frames, uint32_t channels) {
     ctx->renderUnderruns.fetch_add(metrics.shortfallFrames, std::memory_order_relaxed);
     std::memcpy(&bits, &metrics.bedExternalGain, sizeof(bits));
     ctx->bedExternalGainBits.store(bits, std::memory_order_relaxed);
+    ctx->engineLatencyMs.store(metrics.latencyMs, std::memory_order_relaxed);
     ctx->comparisonMeters.publish(ctx->render.comparisonMetrics());
+    ctx->trackLevels.publish(ctx->render.trackLevel());
+    ctx->trackGainDb.store((float)ctx->render.trackGainDb(), std::memory_order_relaxed);
 
     ctx->analysis.push(dst, frames);
 
@@ -394,7 +417,7 @@ OSStatus openOutputOn(EngineContext& ctx, OutputDevice& output,
     mach_timebase_info_data_t timebase{};
     mach_timebase_info(&timebase);
     ctx.ringFramesPerTick = static_cast<double>(timebase.numer) / timebase.denom * 1.0e-9 * ringSR;
-    ctx.engineLatencyMs = ctx.render.latencySeconds() * 1000.0;
+    ctx.engineLatencyMs.store((float)(ctx.render.latencySeconds() * 1000.0), std::memory_order_relaxed);
     if (ctx.render.ratio() != 1.0) {
         std::fprintf(stderr,
             "[engine] device sr=%.2f != ring sr=%u; band-limited resampling ring->device (ratio=%.4f, delay=%.2fms)\n",

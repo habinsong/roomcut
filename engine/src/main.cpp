@@ -75,6 +75,13 @@ int main(int argc, char** argv) {
     EngineContext ctx;
     ctx.useSystemBedRenderer = options.systemBedRenderer;
     ctx.volume.setBoost((float)clampVolumeBoost(pstate.volumeBoost));
+    ctx.speakerAngle.store((float)clampSpeakerAngle(pstate.speakerAngle), std::memory_order_relaxed);
+    ctx.loudnessReference.store((float)clampLoudnessReference(pstate.loudnessReference), std::memory_order_relaxed);
+    ctx.loudnessOn.store(pstate.loudness, std::memory_order_relaxed);
+    ctx.linearPhase.store(pstate.linearPhase, std::memory_order_relaxed);
+    ctx.trackGain.on = pstate.trackGain;
+    ctx.trackGain.target = clampTrackGainTarget(pstate.trackGainTarget);
+    ctx.trackSettings.publish(ctx.trackGain);
     g_ctx = &ctx;
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);

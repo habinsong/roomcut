@@ -30,11 +30,13 @@ public:
 
     void prepare(double fs, std::size_t channels = 2) {
         fs_ = fs > 0.0 ? fs : 48000.0;
+        stride_ = static_cast<std::size_t>(std::max(1L, std::lround(fs_ / 48000.0)));
+        const double rate = fs_ / static_cast<double>(stride_);
         channels_ = std::min(channels, kMaxChannels);
         // Dialogue-friendly, fixed: fast enough to catch syllables, slow enough
         // not to pump on speech.
-        attackCoeff_  = 1.0 - std::exp(-1.0 / std::max(1.0, 0.010 * fs_)); // ~10 ms
-        releaseCoeff_ = 1.0 - std::exp(-1.0 / std::max(1.0, 0.140 * fs_)); // ~140 ms
+        attackCoeff_  = 1.0 - std::exp(-1.0 / std::max(1.0, 0.010 * rate)); // ~10 ms
+        releaseCoeff_ = 1.0 - std::exp(-1.0 / std::max(1.0, 0.140 * rate)); // ~140 ms
         reset();
     }
 
@@ -50,6 +52,9 @@ public:
 
     void reset() {
         grDb_ = 0.0;
+        peak_ = 0.0;
+        sinceLevel_ = 0;
+        gainLin_ = std::pow(10.0, makeupDb_ / 20.0);
     }
 
     // Current gain reduction in dB (>= 0), for diagnostics/metering parity.
@@ -59,11 +64,20 @@ public:
     inline void processFrame(float* frame) {
         if (!active_) return;
 
-        double peak = 0.0;
-        for (std::size_t c = 0; c < channels_; ++c) {
-            peak = std::max(peak, (double)std::fabs(frame[c]));
+        for (std::size_t c = 0; c < channels_; ++c) peak_ = std::max(peak_, (double)std::fabs(frame[c]));
+        // The gain computer runs at 40-64 kHz whatever the stream.
+        if (++sinceLevel_ >= stride_) {
+            sinceLevel_ = 0;
+            follow(peak_);
+            peak_ = 0.0;
         }
+        for (std::size_t c = 0; c < channels_; ++c) {
+            frame[c] = (float)(frame[c] * gainLin_);
+        }
+    }
 
+private:
+    inline void follow(double peak) {
         const double levelDb = 20.0 * std::log10(std::max(peak, 1e-9));
         const double overDb = levelDb - thresholdDb_;
         const double targetGrDb = overDb > 0.0 ? overDb * (1.0 - 1.0 / ratio_) : 0.0;
@@ -73,13 +87,9 @@ public:
         const double coeff = targetGrDb > grDb_ ? attackCoeff_ : releaseCoeff_;
         grDb_ += coeff * (targetGrDb - grDb_);
 
-        const double gainLin = std::pow(10.0, (makeupDb_ - grDb_) / 20.0);
-        for (std::size_t c = 0; c < channels_; ++c) {
-            frame[c] = (float)(frame[c] * gainLin);
-        }
+        gainLin_ = std::pow(10.0, (makeupDb_ - grDb_) / 20.0);
     }
 
-private:
     double fs_ = 48000.0;
     std::size_t channels_ = 2;
 
@@ -92,6 +102,8 @@ private:
     double attackCoeff_ = 0.0;
     double releaseCoeff_ = 0.0;
     double grDb_ = 0.0;
+    double peak_ = 0.0, gainLin_ = 1.0;
+    std::size_t stride_ = 1, sinceLevel_ = 0;
 };
 
 } // namespace roomcut

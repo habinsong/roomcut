@@ -132,6 +132,7 @@ struct SpaceTab: View {
                        group: "output") { idx in
             let headphone = idx == 1
             guard headphone != model.spatialOutputIsHeadphone else { return }
+            model.rememberOutput(headphone: headphone)
             // Each output comes back to the preset it was left on. Without one,
             // re-apply the stage mode under the NEW output so its crossfeed
             // follows (speaker XTC ↔ headphone crossfeed) instead of leaving a
@@ -151,9 +152,6 @@ struct SpaceTab: View {
         Group {
             // The three capsules sit together, 6 pt apart.
             VStack(spacing: 6) {
-                // What Surround can offer depends on the output: headphones
-                // render a real virtual layout, speakers get the same
-                // decomposition thrown wide.
                 capsuleRow(L("Surround", "Surround", "サラウンド", "Surround", "Surround"),
                            model.surroundChoices.map(surroundLabel),
                            selected: model.surroundChoices.firstIndex(of: model.surroundChoice) ?? 0,
@@ -306,6 +304,7 @@ struct SpaceTab: View {
                 slider(model.spatialOutputIsHeadphone ? "Crossfeed" : "Crosstalk 3D",
                        value: model.crossfeed, in: 0...100) { model.setCrossfeed($0) }
             }
+            if model.speakerStageAvailable && !model.spatialOutputIsHeadphone { speakerPlacementRows }
             // Apple's renderer or the built-in one — where both can play, so A/B
             // can put one on each side.
             if model.bedRendererChoiceAvailable {
@@ -320,9 +319,43 @@ struct SpaceTab: View {
             }
         }
         .animation(motion, value: model.crossfeedActive)
+        .animation(motion, value: model.speakerDistanceOn)
         .animation(motion, value: model.surroundType)
         .animation(motion, value: model.roomType >= 1)
         .animation(motion, value: model.bedRendererChoiceAvailable)
+    }
+
+    // MARK: Speakers
+
+    @ViewBuilder private var speakerPlacementRows: some View {
+        let title = L("Speaker Distance", "Speaker Distance", "スピーカー距離", "Distance des enceintes", "Lautsprecherabstand")
+        HStack(spacing: 10) {
+            Text(title).font(.callout).foregroundStyle(RoomcutTokens.textSecondary(scheme))
+            Spacer(minLength: 8)
+            if model.speakerDistanceOn {
+                Text("\(Int(model.speakerAngle.rounded()))°").font(.callout).monospacedDigit()
+                    .foregroundStyle(RoomcutTokens.textPrimary(scheme))
+            }
+            Toggle("", isOn: Binding(get: { model.speakerDistanceOn }, set: { model.setSpeakerDistanceOn($0) }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(accentColor)
+                .accessibilityLabel(title)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 5)
+        if let placement = model.speakerPlacement, placement.on {
+            slider(L("To Listener", "To Listener", "リスナーまで", "Jusqu’à l’auditeur", "Zum Hörplatz"),
+                   value: placement.distance, in: SpeakerPlacement.distanceRange,
+                   display: String(format: "%.2f m", placement.distance), editing: { _ in }) { model.setSpeakerDistance($0) }
+            slider(L("Between Speakers", "Between Speakers", "スピーカー間", "Entre les enceintes", "Zwischen den Lautsprechern"),
+                   value: placement.spacing, in: SpeakerPlacement.spacingRange,
+                   display: String(format: "%.2f m", placement.spacing), editing: { _ in }) { model.setSpeakerSpacing($0) }
+        } else {
+            slider(L("Speaker Angle", "Speaker Angle", "スピーカー角度", "Angle des enceintes", "Lautsprecherwinkel"),
+                   value: model.speakerAngle, in: RoomcutViewModel.speakerAngleRange,
+                   display: "\(Int(model.speakerAngle.rounded()))°", editing: { _ in }) { model.setSpeakerAngle($0) }
+        }
     }
 
     // MARK: Balance
@@ -396,12 +429,11 @@ struct SpaceTab: View {
         switch choice {
         case .off: return L("Off", "Off", "オフ", "Désactivé", "Aus")
         case .ambience: return L("Ambience", "Ambience", "アンビエンス", "Ambiance", "Ambiente")
+        case .auto: return L("Auto", "Auto", "自動", "Auto", "Auto")
         case .virtual51:
-            // On speakers there is no rear, so the same setting is named for what
-            // it actually does there rather than for a layout it cannot produce.
             return model.spatialOutputIsHeadphone ? "5.1"
                 : L("Wide", "Wide", "ワイド", "Large", "Breit")
-        case .virtual71: return "7.1"
+        case .virtual71: return model.spatialOutputIsHeadphone ? "7.1" : "3D"
         }
     }
 
@@ -441,6 +473,9 @@ struct SpaceTab: View {
                             .foregroundStyle(isSel ? RoomcutTokens.textPrimary(scheme)
                                              : RoomcutTokens.textSecondary(scheme))
                             .lineLimit(1).minimumScaleFactor(0.75)
+                            // Five in a row: a long name takes more than its fifth.
+                            .padding(.horizontal, labels.count > 4 ? 8 : 0)
+                            .fixedSize(horizontal: labels.count > 4, vertical: false)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
                             .background {

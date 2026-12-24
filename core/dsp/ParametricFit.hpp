@@ -8,7 +8,7 @@
  * reduceParametricBands() at the end. Both measurement users hand
  * over (frequency, dB) points; the bands come back in the same form the user's
  * parametric EQ stores, and each band is judged by the exact response of the
- * biquad the engine will run (Biquad, RBJ cookbook), not an approximation of it.
+ * biquad the engine will run (Biquad), not an approximation of it.
  *
  * Method, all of it deterministic:
  *   1. The points go onto a 1/24-octave grid (straight lines in log frequency),

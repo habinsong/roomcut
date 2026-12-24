@@ -63,11 +63,26 @@ Lyrics belong to their respective owners.
   audio equalizer biquad filter coefficients" (the "Audio EQ Cookbook"). The
   coefficient formulas are published for free use; the implementation in
   `core/dsp/Biquad.hpp` is Roomcut's own.
-- **RACE (Recursive Ambiophonic Crosstalk Elimination)** — Ralph Glasgal and
-  Robin Miller released the technique free to the public. The crosstalk
-  cancellation in `core/dsp/Spatial.hpp` and `core/dsp/SideCanceller.hpp` is
-  Roomcut's own implementation of that published approach. Roomcut is not
-  affiliated with, and not endorsed by, the Ambiophonics Institute.
+- **Matched filters** — the zeros and poles of the bells, shelves and passes
+  follow M. Vicanek, "Matched Second Order Digital Filters" (2016). The
+  implementation in `core/dsp/Biquad.hpp` is Roomcut's own.
+- **Loudness contour** — the gains are Roomcut's own fit to the ISO 226
+  equal-loudness differences; no table of the standard is included. The use of
+  first-order bass shelves follows Fierro, Rämö and Välimäki (SMC 2019).
+- **True-peak detection** — oversampling method of ITU-R BS.1770-4, Annex 2; the
+  filters in `core/dsp/TruePeak.hpp` are Roomcut's own.
+- **Track loudness** — integrated loudness and gates of ITU-R BS.1770-4, Annex 1;
+  `core/dsp/TrackGain.hpp` is Roomcut's own implementation.
+- **Linear-phase EQ** — minimum-phase filters for the lowest bands and a
+  linear-phase FIR above them, after the quasi-linear-phase equalizer of DAFx20in22
+  paper 32. `core/dsp/LinearPhaseEQ.hpp` is Roomcut's own design.
+- **Speaker crosstalk filters** — fitted by `scripts/speaker-stage/fit-filters.py`
+  to the rigid-sphere head model of Duda and Martens (JASA 104(5), 1998). No
+  measured HRTF is used.
+- **Centre / panned / ambience split** — principal components of the
+  inter-channel covariance, after Goodwin and Jot (ICASSP 2007) and Merimaa,
+  Goodwin and Jot (AES 123, 2007). `core/dsp/SceneSplitter.hpp` is Roomcut's own
+  implementation of these published methods.
 - **Virtual room** — early reflections follow the image-source method (Allen and
   Berkley, 1979) and the late reverberation is a feedback delay network
   (Stautner and Puckette, 1982; Jot and Chaigne, 1991). `core/dsp/RoomSim.hpp` is Roomcut's own implementation of these

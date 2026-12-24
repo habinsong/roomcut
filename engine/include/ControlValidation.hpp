@@ -42,6 +42,22 @@ inline bool normalizeControlRequest(RoomcutControlMsgBuffer& buffer) {
     case ROOMCUT_MSG_SET_BYPASS: valid = sizeMatches(size, sizeof(RoomcutSetBypassRequest)); break;
     case ROOMCUT_MSG_SET_KEEP_DEFAULT: valid = sizeMatches(size, sizeof(RoomcutSetKeepDefaultRequest)); break;
     case ROOMCUT_MSG_SET_VOLUME_BOOST: valid = sizeMatches(size, sizeof(RoomcutSetVolumeBoostRequest)); break;
+    case ROOMCUT_MSG_SET_SPEAKER_ANGLE:
+        valid = size == sizeof(RoomcutSetSpeakerAngleRequest) && std::isfinite(buffer.setSpeakerAngle.degrees);
+        break;
+    case ROOMCUT_MSG_SET_LOUDNESS:
+        valid = size == sizeof(RoomcutSetLoudnessRequest)
+            && buffer.setLoudness.on <= 1 && std::isfinite(buffer.setLoudness.reference);
+        break;
+    case ROOMCUT_MSG_SET_LINEAR_PHASE:
+        valid = size == sizeof(RoomcutSetLinearPhaseRequest) && buffer.setLinearPhase.on <= 1;
+        break;
+    case ROOMCUT_MSG_SET_TRACK_GAIN: {
+        const auto& gain = buffer.setTrackGain;
+        valid = size == sizeof(RoomcutSetTrackGainRequest) && gain.on <= 1 && gain.basis <= 3
+            && std::isfinite(gain.target) && std::isfinite(gain.expected) && std::isfinite(gain.expectedPeakDb);
+        break;
+    }
     case ROOMCUT_MSG_SET_HEAD_POSE:
         valid = sizeMatches(size, sizeof(RoomcutSetHeadPoseRequest))
             && buffer.setHeadPose.active <= 1 && std::isfinite(buffer.setHeadPose.yawDeg);
@@ -101,7 +117,7 @@ inline bool normalizeControlReply(RoomcutControlMsgBuffer& buffer, uint32_t expe
             offsetof(RoomcutStateReply, outputDeviceUID), offsetof(RoomcutStateReply, keepDefault),
             offsetof(RoomcutStateReply, capabilities), offsetof(RoomcutStateReply, volumeBoost),
             offsetof(RoomcutStateReply, engineLatencyMs), offsetof(RoomcutStateReply, bedRenderer),
-            offsetof(RoomcutStateReply, unusableOutputCount)});
+            offsetof(RoomcutStateReply, unusableOutputCount), offsetof(RoomcutStateReply, speakerAngle)});
         break;
     case ROOMCUT_MSG_GET_PARAMS:
         valid = sizeMatches(size, sizeof(RoomcutGetParamsReply), {
@@ -111,6 +127,7 @@ inline bool normalizeControlReply(RoomcutControlMsgBuffer& buffer, uint32_t expe
             offsetof(RoomcutGetParamsReply, surroundType), offsetof(RoomcutGetParamsReply, bedRenderer)});
         break;
     case ROOMCUT_MSG_GET_ANALYSIS: valid = sizeMatches(size, sizeof(RoomcutAnalysisReply)); break;
+    case ROOMCUT_MSG_SET_TRACK_GAIN: valid = size == sizeof(RoomcutTrackGainReply); break;
     case ROOMCUT_MSG_GET_COMPARISON:
         valid = sizeMatches(size, sizeof(RoomcutComparisonReply),
                             {offsetof(RoomcutComparisonReply, currentRoomType),

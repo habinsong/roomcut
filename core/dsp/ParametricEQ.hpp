@@ -67,6 +67,7 @@ public:
 
     void prepare(double fs) {
         fs_ = fs;
+        stride_ = static_cast<unsigned>(std::max(1L, std::lround(fs / 48000.0)));
         for (std::size_t b = 0; b < kNumBands; ++b) rebuildBand(b);
         resetDynamics();
     }
@@ -93,6 +94,10 @@ public:
         if (dynamicBands_ > 0) trackDynamics(frame, channels);
         for (std::size_t c = 0; c < channels; ++c) frame[c] = processSample(frame[c], c);
     }
+    inline void processPair(double (&x)[2]) {
+        if (dynamicBands_ > 0) trackDynamics(x, 2);
+        for (std::size_t i = 0; i < activeCount_; ++i) filters_[order_[i]].runPair(x);
+    }
 
     // Current reduction of band `b` in dB (0 when it isn't dynamic). For meters
     // and tests, not the audio path.
@@ -102,11 +107,9 @@ public:
 
     // Process one sample for `channel` through the active bands in order.
     inline float processSample(float x, std::size_t channel) {
-        float y = x;
-        for (std::size_t b = 0; b < kNumBands; ++b) {
-            if (active_[b]) y = filters_[b].processSample(y, channel);
-        }
-        return y;
+        double y = x;
+        for (std::size_t i = 0; i < activeCount_; ++i) y = filters_[order_[i]].run(y, channel);
+        return static_cast<float>(y);
     }
 
     // Analytic total magnitude (dB) of the active cascade at `freqHz` — for the
@@ -141,8 +144,8 @@ private:
         if (dynamic_[b]) {
             detectors_[b].set(BiquadType::BandPass, fs_, p.freqHz, 0.0, p.q);
             detectors_[b].reset();
-            attack_[b] = coefficientFor(p.attackMs);
-            release_[b] = coefficientFor(p.releaseMs);
+            attack_[b] = coefficientFor(p.attackMs, stride_);
+            release_[b] = coefficientFor(p.releaseMs, stride_);
             // The level average is symmetric and fixed, so what the band reads is
             // its RMS and nothing else; attack and release then shape how fast the
             // gain follows that reading. Two periods of the band, never under 10 ms,
@@ -151,6 +154,9 @@ private:
         }
         dynamicBands_ = 0;
         for (bool on : dynamic_) dynamicBands_ += on ? 1 : 0;
+        activeCount_ = 0;
+        for (std::size_t i = 0; i < kNumBands; ++i)
+            if (active_[i]) order_[activeCount_++] = static_cast<unsigned char>(i);
         if (active_[b]) {
             filters_[b].set(parametricBiquadType(p.type), fs_, p.freqHz, p.gainDb, p.q);
         } else {
@@ -159,9 +165,9 @@ private:
         }
     }
 
-    double coefficientFor(double milliseconds) const {
+    double coefficientFor(double milliseconds, unsigned frames = 1) const {
         const double seconds = std::max(0.1, milliseconds) * 0.001;
-        return 1.0 - std::exp(-1.0 / (seconds * fs_));
+        return 1.0 - std::exp(-static_cast<double>(frames) / (seconds * fs_));
     }
 
     void resetDynamics() {
@@ -169,9 +175,11 @@ private:
         reduction_.fill(0.0);
         applied_.fill(0.0);
         sinceUpdate_ = 0;
+        sinceLevel_ = 0;
     }
 
-    void trackDynamics(const float* frame, std::size_t channels) {
+    template <class Sample>
+    void trackDynamics(const Sample* frame, std::size_t channels) {
         for (std::size_t b = 0; b < kNumBands; ++b) {
             if (!dynamic_[b]) continue;
             // Mean square of the band, taken from whichever channel is louder so
@@ -179,16 +187,22 @@ private:
             // then the band's RMS, which does not depend on the attack time.
             double squared = 0.0;
             for (std::size_t c = 0; c < channels; ++c) {
-                const double banded = detectors_[b].processSample(frame[c], c);
+                const double banded = detectors_[b].run(frame[c], c);
                 squared = std::max(squared, banded * banded);
             }
             envelope_[b] += average_[b] * (squared - envelope_[b]);
+        }
+        // The gain computer runs at 40-64 kHz whatever the stream.
+        if (++sinceLevel_ < stride_) return;
+        sinceLevel_ = 0;
+        for (std::size_t b = 0; b < kNumBands; ++b) {
+            if (!dynamic_[b]) continue;
             const double levelDb = 10.0 * std::log10(std::max(envelope_[b], 1e-18));
             const double target = std::clamp(levelDb - bands_[b].thresholdDb, 0.0, bands_[b].rangeDb);
             const double coefficient = target > reduction_[b] ? attack_[b] : release_[b];
             reduction_[b] += coefficient * (target - reduction_[b]);
         }
-        if (++sinceUpdate_ < kDynamicUpdateFrames) return;
+        if (++sinceUpdate_ < kDynamicUpdateFrames) return;   // of the gain computer
         sinceUpdate_ = 0;
         for (std::size_t b = 0; b < kNumBands; ++b) {
             if (!dynamic_[b] || std::fabs(reduction_[b] - applied_[b]) < kDynamicStepDb) continue;
@@ -209,7 +223,9 @@ private:
     std::array<double, kNumBands> envelope_{}, reduction_{}, applied_{};
     std::array<double, kNumBands> attack_{}, release_{}, average_{};
     unsigned dynamicBands_ = 0;
-    unsigned sinceUpdate_ = 0;
+    unsigned sinceUpdate_ = 0, sinceLevel_ = 0, stride_ = 1;
+    std::array<unsigned char, kNumBands> order_{};   // the active bands
+    std::size_t activeCount_ = 0;
 };
 
 } // namespace roomcut

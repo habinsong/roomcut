@@ -2,11 +2,12 @@
  * SurroundStage.hpp — renders the programme onto the speakers the listener
  * actually has, real or virtual.
  *
- * Three jobs meet here because they are the same job: place the programme in
- * space. On headphones that means virtual loudspeakers (anchored to the room
- * while the head turns, if a tracker is attached); on real speakers it means
- * folding the same decomposition back down and throwing it wide. The upmix
- * that produces the channels lives next door in Upmixer.hpp.
+ * Placing the programme in space means different things on the two outputs. On
+ * headphones it means virtual loudspeakers (anchored to the room while the head
+ * turns, if a tracker is attached), fed by the upmix in Upmixer.hpp. On real
+ * speakers it means undoing what the acoustic path between them and the ears
+ * does to the sides of the mix, which is SpeakerStage.hpp; this class engages
+ * it, crossfades it and hands its levels on.
  *
  * On headphones the whole stage turns with you: look left and the singer goes
  * with you, which is the main reason a mix stays "inside the head". Anchoring
@@ -45,11 +46,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <vector>
 
 #include "ChannelProbe.hpp"
 #include "ExternalBed.hpp"
-#include "SideCanceller.hpp"
 #include "SpeakerColour.hpp"
+#include "SpeakerStage.hpp"
 #include "Upmixer.hpp"
 #include "VirtualSpeaker.hpp"
 
@@ -85,12 +87,6 @@ public:
     // The upmixed path has no fixed bus gain: matchLevel() hands back exactly
     // the level that came in, whatever the programme is, which is the only way
     // "how wide" and "how loud" stay separate controls.
-    // Speakers: how much wider than the boxes themselves the surround channels
-    // are thrown. At 1.0 the fold is an identity — centre plus front plus
-    // surround is exactly the channel they were carved from — so this value IS
-    // the whole effect. Kept modest on purpose: two speakers in front of you
-    // cannot put a source behind you, and pushing harder only smears the front.
-    static constexpr double kSpeakerSurroundWiden = 1.8;
     // Headphones: extra attenuation of the far ear, scaled by how far to the
     // side the speaker currently stands (nothing at all straight ahead).
     //
@@ -157,12 +153,6 @@ public:
     // touch the spatial arrangement at all, only how loud it is. Slow enough not
     // to pump on programme, fast enough to follow a cut.
     static constexpr double kSurroundMatchSeconds = 0.25;
-    // Speakers: how much the level match weighs the mono sum (a single built-in
-    // speaker) against the energy of the pair.
-    static constexpr double kSpeakerMonoWeight = 0.5;
-    // Speakers, Wide: feedback of the difference-signal canceller.
-    static constexpr double kSpeakerWideCancel = 0.45;
-
     void prepare(double fs) {
         fs_ = fs > 0.0 ? fs : 48000.0;
         rampStep_ = 1.0 / std::max(1.0, fs_ * 0.020);
@@ -179,65 +169,93 @@ public:
                     static_cast<std::size_t>(std::lround(fs_ * kBackDelayMs * 0.001)));
         backSkew_ = std::min<std::size_t>(kSurroundLine - 2,
                     static_cast<std::size_t>(std::lround(fs_ * (kBackDelayMs + kBackSkewMs) * 0.001)));
+        for (auto* line : {&line_, &lineR_, &backLine_, &backLineR_}) line->assign(backSkew_ + 2, 0.0f);
         lowA_ = 1.0 - std::exp(-2.0 * kPi * kSurroundLowpassHz / fs_);
         matchA_ = 1.0 - std::exp(-1.0 / (fs_ * kSurroundMatchSeconds));
         matchStep_ = 1.0 - std::exp(-1.0 / (fs_ * 0.05));
         external_.prepare(fs_);
-        canceller_.prepare(fs_);
-        canceller_.setGain(kSpeakerWideCancel);
+        speakers_.prepare(fs_);
+        speakerQuietFrames_ = static_cast<std::size_t>(fs_ * 0.1);
         computeNormalisation();
         applyYaw();
         reset();
     }
 
-    // Headphones get virtual loudspeakers; speakers get the upmix folded back
-    // down and thrown wide. A pair of real speakers is already in a real room in
-    // front of the listener — rendering a binaural stage on top of that would be
-    // a second, wrong room.
     void setHeadphone(bool headphone) {
         if (headphone == headphone_) return;
         headphone_ = headphone;
-        applyYaw();
+        // At once: DSPChain has the output faded out, or nothing renders. The
+        // stage fades back in.
+        mix_ = 0.0;
+        speakerWarm_ = 0;
+        speakers_.resetSurround();
+        speakerQuiet_ = speakerQuietFrames_;
+        applyUpmix();
+        adopt();
     }
     bool headphone() const { return headphone_; }
 
-    void setEnabled(bool on) { enabled_ = on; }
+    void setEnabled(bool on) {
+        enabled_ = on;
+        applyUpmix();
+    }
     bool enabled() const { return enabled_; }
     bool active() const { return enabled_ || mix_ > 0.0; }
 
     // Which speakers to render: 0/1 keep the plain stereo pair, 2 and 3 upmix
     // the programme to 5.1 / 7.1 first. Switching is safe mid-playback — the
-    // upmixer's steering gains start at zero, which renders exactly like the
-    // stereo pair, and they open up over the next ~100 ms.
+    // upmixer moves over from the plain front pair (see Upmixer).
     void setLayout(int layout) {
         const int wanted = layout >= Upmixer::k71 ? Upmixer::k71
                          : (layout >= Upmixer::k51 ? Upmixer::k51 : Upmixer::kOff);
-        if (wanted == layout_) return;
-        layout_ = wanted;
-        upmix_.setLayout(layout_);
-        external_.setLayout(layout_);
-        computeNormalisation();
-        applyYaw();
+        if (wanted == wanted_.layout) return;
+        wanted_.layout = wanted;
+        applyUpmix();
+        adoptWhenQuiet();
     }
-    int layout() const { return layout_; }
+    int layout() const { return wanted_.layout; }
 
     // The upmix's two steering controls, 0-100 (see Upmixer).
     void setSurroundLevels(double centreWidth, double surroundDepth) {
         upmix_.setCentreWidth(centreWidth);
         upmix_.setSurroundDepth(surroundDepth);
-        external_.setSurroundLevels(centreWidth, surroundDepth);
     }
 
     // Ambience (spatialMode 2 on headphones, 3 on speakers). Its space is the
     // late, decorrelated room the chain adds after this stage (DSPChain::
     // surroundRoom); the stage leaves the mix itself where it was — through the
     // virtual speakers only while the head is tracked — and holds the level.
-    void setAmbience(bool on) { ambience_ = on; }
-    bool ambience() const { return ambience_; }
+    void setAmbience(bool on) { wanted_.ambience = on; adoptWhenQuiet(); }
+    bool ambience() const { return wanted_.ambience; }
 
     // Headphones only: the front pair through virtual speakers (head tracking)
     // rather than straight through. The upmix layouts always use them.
-    void setVirtualFront(bool on) { virtualFront_ = on; }
+    void setVirtualFront(bool on) { wanted_.virtualFront = on; adoptWhenQuiet(); }
+
+    // Speakers: what goes beside the listener, and how far apart the speakers
+    // stand (see SpeakerStage).
+    void setSpeakerMix(const SpeakerStage::Mix& mix) { speakers_.setMix(mix); }
+    void setSpeakerHalfAngle(double degrees) { speakers_.setHalfAngle(degrees); }
+    // Speakers, after processFrame(): what the listener is meant to hear, before
+    // the filters that undo the acoustic crosstalk. Rooms are driven by it and
+    // levels are compared with it.
+    double heardLeft() const { return heardL_; }
+    double heardRight() const { return heardR_; }
+    // What the splitter in use has measured of the programme (SceneAdapter).
+    const SceneShares& shares() const { return headphone_ ? upmix_.shares() : speakers_.shares(); }
+    // Speakers, last: takes the chain's room, returns what the speakers get for
+    // it and for the ambience of this frame. Silent and free while neither runs.
+    inline void surround(double& left, double& right) {
+        left += diffuseL_;
+        right += diffuseR_;
+        if (left == 0.0 && right == 0.0) {
+            if (speakerQuiet_ >= speakerQuietFrames_) return;
+            if (++speakerQuiet_ == speakerQuietFrames_) speakers_.resetSurround();
+        } else {
+            speakerQuiet_ = 0;
+        }
+        speakers_.surround(left, right);
+    }
 
     // Head yaw in degrees, positive when the listener turns to the right.
     void setYawDegrees(double yaw) {
@@ -255,7 +273,10 @@ public:
     // default). Off hands it back to the built-in render over the same fade;
     // the delay stays, so the two can be switched mid-programme.
     void setPreferExternalBed(bool prefer) { preferExternal_ = prefer; }
-    std::size_t latencyFrames() const { return external_.latencyFrames(); }
+    std::size_t latencyFrames() const {
+        return external_.latencyFrames() + upmix_.latencyFrames()
+            + (!headphone_ && enabled_ ? speakers_.latencyFrames() : 0);
+    }
     // The input of the last frame, at the same time as the output (after the
     // external bed's delay), for a level comparison further down the chain.
     double alignedDryLeft() const { return alignedDryL_; }
@@ -276,72 +297,61 @@ public:
     }
 
     void reset() {
-        for (std::size_t i = 0; i < kMaxSpeakers; ++i) {
-            farL_[i] = farTargetL_[i];
-            farR_[i] = farTargetR_[i];
-        }
-        for (auto& speaker : speaker_) speaker.reset();
-        for (auto& colour : colour_) colour.reset();
-        for (std::size_t i = 0; i < kSurroundLine; ++i) {
-            line_[i] = lineR_[i] = backLine_[i] = backLineR_[i] = 0.0;
-        }
-        write_ = 0;
-        lowL_ = lowR_ = 0.0;
+        adopt();
+        clearBed();
         dryEnergy_ = wetEnergy_ = 0.0;
         matchGain_ = 1.0;
         upmix_.reset();
-        canceller_.reset();
+        speakers_.reset();
+        speakerWarm_ = 0;
+        speakerQuiet_ = speakerQuietFrames_;
+        diffuseL_ = diffuseR_ = heardL_ = heardR_ = 0.0;
         probe_.stop();
         mix_ = enabled_ ? 1.0 : 0.0;
-        external_.reset(layout_, externalWanted());
+        external_.reset(shape_.layout, externalWanted());
+    }
+
+    // Nothing to render, delay or fade: processFrame() would change nothing.
+    bool resting() const {
+        return !active() && !external_.attached() && !probe_.active() && upmix_.resting()
+            && (headphone_ || speakerQuiet_ >= speakerQuietFrames_);
     }
 
     inline void processFrame(float* frame, std::size_t channels) {
         if (channels < 2) return;
-        const bool probing = probe_.active() && headphone_ && layout_ >= Upmixer::k51;
+        const bool probing = probe_.active() && headphone_ && shape_.layout >= Upmixer::k51;
         UpmixFrame probe;
         if (probe_.active()) {
             probe = probe_.next();
-            if (layout_ == Upmixer::k51) probe.backL = probe.backR = 0.0;   // no back pair to put it in
+            if (shape_.layout == Upmixer::k51) probe.backL = probe.backR = 0.0;   // no back pair to put it in
         }
-        if (external_.attached()) {
-            double left = frame[0], right = frame[1];
-            external_.input(left, right, layout_, externalWanted(), yaw_, probing ? &probe : nullptr);
-            frame[0] = static_cast<float>(left);
-            frame[1] = static_cast<float>(right);
+        ExternalBed::Frame now;
+        upmix_.process(frame[0], frame[1], now.bed, now.dryL, now.dryR);
+        if (external_.attached()) external_.input(now, shape_.layout, externalWanted(), yaw_, probing ? &probe : nullptr);
+        frame[0] = static_cast<float>(now.dryL);
+        frame[1] = static_cast<float>(now.dryR);
+        if (!headphone_) {
+            processSpeakers(frame);
+            return;
         }
-        const double target = enabled_ ? 1.0 : 0.0;
+        if (rebuilding() && mix_ <= 0.0) adopt();
+        const double target = enabled_ && !rebuilding() ? 1.0 : 0.0;
+        if (mix_ <= 0.0 && target > 0.0) clearBed();
         if (mix_ < target)      mix_ = std::min(target, mix_ + rampStep_);
         else if (mix_ > target) mix_ = std::max(target, mix_ - rampStep_);
         if (mix_ <= 0.0 && target == 0.0) return;   // idle: untouched samples
 
-        const double dryL = frame[0];
-        const double dryR = frame[1];
+        const double dryL = now.dryL;
+        const double dryR = now.dryR;
         alignedDryL_ = dryL;
         alignedDryR_ = dryR;
 
-        if (!headphone_) {
-            // Speakers. Ambience and Wide both get their space from the room
-            // after this stage (a larger one for Wide); Wide also cancels the
-            // leak to the far ear on the difference signal (SideCanceller).
-            // Nothing here is built from a delayed copy of the programme: added
-            // back to itself that combed sustained notes by 4-6 dB, and a
-            // pushed-apart copy went out of phase on wide music and cancelled in
-            // a single speaker (-5 dB, measured).
-            double outL = dryL, outR = dryR;
-            if (layout_ >= Upmixer::k51) canceller_.process(outL, outR);
-            matchLevel(dryL, dryR, outL, outR, kSpeakerMonoWeight);
-            frame[0] = static_cast<float>(dryL + (outL - dryL) * mix_);
-            frame[1] = static_cast<float>(dryR + (outR - dryR) * mix_);
-            return;
-        }
-
-        const bool upmixing = layout_ >= Upmixer::k51;
-        if (!upmixing && ambience_) {
+        const bool upmixing = shape_.layout >= Upmixer::k51;
+        if (!upmixing && shape_.ambience) {
             // The mix stays where it is (through virtual speakers only while the
             // head is tracked); the room after the stage is the ambience.
             double wetL = dryL, wetR = dryR;
-            if (virtualFront_) {
+            if (shape_.virtualFront) {
                 UpmixFrame pair;
                 pair.frontL = wetL;
                 pair.frontR = wetR;
@@ -355,16 +365,15 @@ public:
             frame[1] = static_cast<float>(dryR + (wetR - dryR) * mix_);
             return;
         }
-        UpmixFrame up;
-        if (upmixing) {
-            upmix_.process(dryL, dryR, up);   // keeps steering on the programme through a probe
-            if (probing) up = probe;
-        } else {
-            up.frontL = dryL;
-            up.frontR = dryR;
-        }
         double wetL = 0.0, wetR = 0.0;
-        renderBed(up, wetL, wetR);
+        if (upmixing) {
+            renderBed(probing ? probe : now.bed, wetL, wetR);
+        } else {
+            UpmixFrame pair;
+            pair.frontL = dryL;
+            pair.frontR = dryR;
+            renderBed(pair, wetL, wetR);
+        }
         if (external_.attached()) external_.substitute(wetL, wetR);
         if (probing) {
             frame[0] = static_cast<float>(wetL);
@@ -390,7 +399,7 @@ public:
     // can be driven on its own, which is how its direction is measured. With
     // the plain stereo layout only frontL/frontR are read.
     inline void renderBed(const UpmixFrame& up, double& wetL, double& wetR) {
-        const bool upmixing = layout_ >= Upmixer::k51;
+        const bool upmixing = shape_.layout >= Upmixer::k51;
         double feed[kMaxSpeakers];
         std::size_t count = 2;
         if (upmixing) {
@@ -428,31 +437,98 @@ private:
     static constexpr double k71Angles[7] = {0.0, -kBaseAngleDegrees, kBaseAngleDegrees,
                                             -90.0, 90.0, -135.0, 135.0};
 
-    bool externalWanted() const { return preferExternal_ && headphone_ && enabled_ && layout_ >= Upmixer::k51; }
+    // Speakers. The stage delays the mix by a few milliseconds, and only while
+    // it is in use: engaging it fills its spectrum first and then crossfades
+    // from the undelayed signal over the usual 20 ms.
+    inline void processSpeakers(float* frame) {
+        const double dryL = frame[0], dryR = frame[1];
+        alignedDryL_ = heardL_ = dryL;
+        alignedDryR_ = heardR_ = dryR;
+        diffuseL_ = diffuseR_ = 0.0;
+        if (!enabled_ && mix_ <= 0.0) {
+            speakerWarm_ = 0;
+            return;   // idle: untouched samples
+        }
+        if (speakerWarm_ == 0) speakers_.resetMix();
+        SpeakerStage::Output out;
+        speakers_.process(dryL, dryR, out);
+        const bool warm = speakerWarm_ >= speakers_.warmUpFrames();
+        if (!warm) ++speakerWarm_;
+        if (!enabled_)              mix_ = std::max(0.0, mix_ - rampStep_);
+        else if (warm && mix_ < 1.0) mix_ = std::min(1.0, mix_ + rampStep_);
+        auto blend = [this](double from, double to) { return from + (to - from) * mix_; };
+        frame[0] = static_cast<float>(blend(dryL, out.left));
+        frame[1] = static_cast<float>(blend(dryR, out.right));
+        alignedDryL_ = blend(dryL, out.dryL);
+        alignedDryR_ = blend(dryR, out.dryR);
+        heardL_ = blend(dryL, out.heardL);
+        heardR_ = blend(dryR, out.heardR);
+        diffuseL_ = out.diffuseL * mix_;
+        diffuseR_ = out.diffuseR * mix_;
+    }
+
+    // The upmix runs for headphones alone, and only while the stage renders it.
+    void applyUpmix() { upmix_.setLayout(headphone_ && enabled_ ? wanted_.layout : Upmixer::kOff); }
+
+    // The headphone render as if nothing had played through it.
+    void clearBed() {
+        for (std::size_t i = 0; i < kMaxSpeakers; ++i) {
+            farL_[i] = farTargetL_[i];
+            farR_[i] = farTargetR_[i];
+        }
+        for (auto& speaker : speaker_) speaker.reset();
+        for (auto& colour : colour_) colour.reset();
+        for (auto* line : {&line_, &lineR_, &backLine_, &backLineR_}) std::fill(line->begin(), line->end(), 0.0f);
+        write_ = 0;
+        lowL_ = lowR_ = 0.0;
+    }
+
+    // What the headphone render is made of. A change between kinds of render
+    // waits until the stage has faded to the dry signal; 5.1 <-> 7.1 moves over
+    // inside the upmix.
+    struct Shape { int layout = Upmixer::kOff; bool ambience = false, virtualFront = false; };
+    bool rebuilding() const {
+        const bool upmixed = shape_.layout >= Upmixer::k51;
+        if (upmixed != (wanted_.layout >= Upmixer::k51)) return true;
+        return !upmixed && (shape_.ambience != wanted_.ambience || shape_.virtualFront != wanted_.virtualFront);
+    }
+    void adoptWhenQuiet() {
+        if (!headphone_ || mix_ <= 0.0 || !rebuilding()) adopt();
+    }
+    void adopt() {
+        const bool moved = shape_.layout != wanted_.layout;
+        shape_ = wanted_;
+        if (moved) computeNormalisation();
+        applyYaw();
+    }
+
+    bool externalWanted() const {
+        return preferExternal_ && headphone_ && enabled_ && shape_.layout >= Upmixer::k51 && !rebuilding();
+    }
 
     static std::size_t speakerCount(int layout) {
         return layout >= Upmixer::k71 ? 7u : (layout >= Upmixer::k51 ? 5u : 2u);
     }
 
     const double* layoutAngles() const {
-        return layout_ >= Upmixer::k71 ? k71Angles
-             : (layout_ >= Upmixer::k51 ? k51Angles : kStereoAngles);
+        return shape_.layout >= Upmixer::k71 ? k71Angles
+             : (shape_.layout >= Upmixer::k51 ? k51Angles : kStereoAngles);
     }
 
     // The stereo pair keeps its original, separately measured balance, so head
     // tracking on a plain stereo mix renders exactly as it did before.
     void computeNormalisation() {
         const double* angles = layoutAngles();
-        const std::size_t count = speakerCount(layout_);
+        const std::size_t count = speakerCount(shape_.layout);
         for (auto& colour : colour_) colour.setFlat();
-        if (layout_ < Upmixer::k51) return;
+        if (shape_.layout < Upmixer::k51) return;
         for (std::size_t i = 0; i < count; ++i) colour_[i].setAngle(angles[i]);
     }
 
     void applyYaw() {
         // Turning the head right moves every speaker to the left of the head.
         const double* angles = layoutAngles();
-        const std::size_t count = speakerCount(layout_);
+        const std::size_t count = speakerCount(shape_.layout);
         for (std::size_t i = 0; i < count; ++i) {
             const double azimuth = wrap180(angles[i] - yaw_);
             speaker_[i].setAzimuth(azimuth);
@@ -468,12 +544,9 @@ private:
     // One scalar on both ears, tracking the level that came in. A scalar cannot
     // change how alike the two ears are, so every bit of the widening survives
     // and only the loudness moves.
-    inline void matchLevel(double dryL, double dryR, double& wetL, double& wetR, double monoWeight = 0.0) {
-        // monoWeight blends the energy of the two outputs with the energy of
-        // their sum (x2, the same scale for a centred signal): 0 matches what
-        // two speakers or headphones deliver, 1 what a single speaker does.
-        const double dry = (dryL * dryL + dryR * dryR) * (1.0 - monoWeight) + 0.5 * (dryL + dryR) * (dryL + dryR) * monoWeight;
-        const double wet = (wetL * wetL + wetR * wetR) * (1.0 - monoWeight) + 0.5 * (wetL + wetR) * (wetL + wetR) * monoWeight;
+    inline void matchLevel(double dryL, double dryR, double& wetL, double& wetR) {
+        const double dry = dryL * dryL + dryR * dryR;
+        const double wet = wetL * wetL + wetR * wetR;
         dryEnergy_ += matchA_ * (dry - dryEnergy_);
         wetEnergy_ += matchA_ * (wet - wetEnergy_);
         if (wetEnergy_ <= 1.0e-12) return;
@@ -489,17 +562,17 @@ private:
     // point. See the constants for why this is not another virtual speaker.
     inline void envelop(double sideInL, double sideInR, double backInL, double backInR,
                         double& outL, double& outR) {
-        line_[write_] = sideInL;
-        lineR_[write_] = sideInR;
-        backLine_[write_] = backInL;
-        backLineR_[write_] = backInR;
-        const std::size_t sideL = (write_ + kSurroundLine - delay_) % kSurroundLine;
-        const std::size_t sideR = (write_ + kSurroundLine - delaySkew_) % kSurroundLine;
-        const std::size_t backL = (write_ + kSurroundLine - backDelay_) % kSurroundLine;
-        const std::size_t backR = (write_ + kSurroundLine - backSkew_) % kSurroundLine;
-        const double takenL = line_[sideL] + backLine_[backL];
-        const double takenR = lineR_[sideR] + backLineR_[backR];
-        write_ = write_ + 1 < kSurroundLine ? write_ + 1 : 0;
+        line_[write_] = static_cast<float>(sideInL);
+        lineR_[write_] = static_cast<float>(sideInR);
+        backLine_[write_] = static_cast<float>(backInL);
+        backLineR_[write_] = static_cast<float>(backInR);
+        const std::size_t size = line_.size();
+        auto before = [this, size](std::size_t delay) { return write_ >= delay ? write_ - delay : write_ + size - delay; };
+        const std::size_t sideL = before(delay_), sideR = before(delaySkew_);
+        const std::size_t backL = before(backDelay_), backR = before(backSkew_);
+        const double takenL = static_cast<double>(line_[sideL]) + backLine_[backL];
+        const double takenR = static_cast<double>(lineR_[sideR]) + backLineR_[backR];
+        write_ = write_ + 1 < size ? write_ + 1 : 0;
         lowL_ += lowA_ * (takenL - lowL_);
         lowR_ += lowA_ * (takenR - lowR_);
         const double mid = (lowL_ + lowR_) * 0.5;
@@ -517,10 +590,8 @@ private:
     bool enabled_ = false;
     bool headphone_ = true;
     bool preferExternal_ = true;
-    bool ambience_ = false;
-    bool virtualFront_ = false;
+    Shape shape_{}, wanted_{};
     double alignedDryL_ = 0.0, alignedDryR_ = 0.0;
-    int layout_ = Upmixer::kOff;
     SpeakerColour colour_[kMaxSpeakers]{};
     // Long enough for the latest arrival (back pair plus its skew, 32 ms) at the
     // top rate the engine accepts, 768 kHz, plus the two slots the read index
@@ -529,10 +600,7 @@ private:
     static constexpr double kMaxRateHz = 768000.0;
     static constexpr std::size_t kSurroundLine =
         static_cast<std::size_t>((kBackDelayMs + kBackSkewMs) * 0.001 * kMaxRateHz) + 2;
-    double line_[kSurroundLine] = {0.0};
-    double lineR_[kSurroundLine] = {0.0};
-    double backLine_[kSurroundLine] = {0.0};
-    double backLineR_[kSurroundLine] = {0.0};
+    std::vector<float> line_ = std::vector<float>(1), lineR_ = line_, backLine_ = line_, backLineR_ = line_;
     std::size_t write_ = 0, delay_ = 624, delaySkew_ = 936, backDelay_ = 1104, backSkew_ = 1536;
     double lowA_ = 0.5, lowL_ = 0.0, lowR_ = 0.0;
     double matchA_ = 0.0002, matchStep_ = 0.0002;
@@ -546,7 +614,11 @@ private:
     ChannelProbe probe_{};
     VirtualSpeaker speaker_[kMaxSpeakers]{};
     ExternalBed external_{};
-    SideCanceller canceller_{};
+    SpeakerStage speakers_{};
+    std::size_t speakerWarm_ = 0;             // frames since the stage was engaged
+    std::size_t speakerQuiet_ = 0, speakerQuietFrames_ = 4800;
+    double diffuseL_ = 0.0, diffuseR_ = 0.0;
+    double heardL_ = 0.0, heardR_ = 0.0;
 };
 
 } // namespace roomcut

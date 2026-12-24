@@ -131,7 +131,7 @@ class Restore:
 
 
 def condition_text(params, status, tracking):
-    layout = {2: "5.1", 3: "7.1"}.get(int(params["surroundType"]), "업믹스 꺼짐")
+    layout = {2: "5.1", 3: "7.1", 4: "Auto"}.get(int(params["surroundType"]), "업믹스 꺼짐")
     renderer = "내장" if params["bedRenderer"] >= 1 else (
         f"AUSpatialMixer ({status.get('bedUnitRate', 0) / 1000:g} kHz 유닛)" if status.get("bedRenderer") == "system"
         else "내장(시스템 렌더러 없음)")
@@ -163,7 +163,7 @@ def run_channels(args, restore):
     if args.configure:
         restore.change({"spatialMode": 1, "surroundType": args.configure})
     params = engine_params()
-    if params["spatialMode"] not in (1.0, 2.0) or params["surroundType"] < 2:
+    if params["spatialMode"] not in (1.0, 2.0) or params["surroundType"] not in (2.0, 3.0):
         raise SystemExit("헤드폰 5.1/7.1이 아닙니다. Space 탭에서 바꾸거나 --configure 2|3 을 주세요.")
     layout = int(params["surroundType"])
     targets = CHANNELS[layout]

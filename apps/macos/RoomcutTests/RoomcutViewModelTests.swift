@@ -679,6 +679,405 @@ final class RoomcutViewModelTests: XCTestCase {
         }
     }
 
+    private func stageModel(_ client: FakeEngineClient, uid: @escaping @Sendable () -> String = { "" },
+                            defaults: UserDefaults) async -> RoomcutViewModel {
+        client.stateReadHandler = {
+            .running(presetId: "custom", revision: 1, outputDeviceUID: uid(),
+                     capabilities: EngineStatus.spatialParamsCapability | EngineStatus.virtualRoomCapability
+                        | EngineStatus.upmixCapability | EngineStatus.speakerStageCapability)
+        }
+        let model = RoomcutViewModel(client: client, debounceNanoseconds: 1_000_000, defaults: defaults)
+        await model.refreshNow()
+        return model
+    }
+
+    func testSpeakerStageOffersAutoAnd3D() async throws {
+        let client = FakeEngineClient()
+        let model = await stageModel(client, defaults: makeTestDefaults(name).defaults)
+        for headphone in [false, true] {
+            model.setSpatialOutput(headphone: headphone)
+            XCTAssertEqual(model.surroundChoices, [.off, .auto, .ambience, .virtual51, .virtual71])
+            for choice in model.surroundChoices {
+                model.setSurroundChoice(choice)
+                XCTAssertEqual(model.surroundChoice, choice)
+                XCTAssertEqual(model.surroundType, choice.layout)
+            }
+        }
+        model.setSpatialOutput(headphone: false)
+        for choice in [RoomcutViewModel.SurroundChoice.virtual71, .auto] {
+            model.setSurroundChoice(choice)
+            XCTAssertFalse(model.crossfeedActive)
+            XCTAssertTrue(model.centerWidthApplies && model.surroundDepthApplies)
+        }
+        model.setSurroundChoice(.virtual51)
+        XCTAssertTrue(model.crossfeedActive)
+    }
+
+    func testAnOlderEngineGetsTheNearestLayout() {
+        var status = EngineStatus()
+        status.capabilities = EngineStatus.spatialParamsCapability | EngineStatus.upmixCapability
+        var parameters = EngineParameters.flat
+        for (mode, layout, expected) in [(0.0, 3.0, 2.0), (0, 4, 2), (1, 3, 3), (1, 4, 2)] {
+            parameters.spatialMode = mode
+            parameters.surroundType = layout
+            XCTAssertEqual(parameters.supported(by: status).surroundType, expected)
+        }
+        status.capabilities |= EngineStatus.speakerStageCapability
+        parameters.surroundType = 4
+        XCTAssertEqual(parameters.supported(by: status).surroundType, 4)
+    }
+
+    func testUntouchedSpaceStartsOnAutoOnce() async throws {
+        let defaults = makeTestDefaults(name).defaults
+        let client = FakeEngineClient()
+        let model = await stageModel(client, defaults: defaults)
+        XCTAssertEqual(model.surroundChoice, .auto)
+        XCTAssertEqual(model.activeSpacePreset?.id, "sp-auto")
+        for _ in 0..<200 where client.setParamsValues.last?.surroundType != 4 { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(client.setParamsValues.last?.surroundType, 4)
+
+        // Switched off by hand: the next start leaves it off.
+        let second = FakeEngineClient()
+        let again = await stageModel(second, defaults: defaults)
+        XCTAssertEqual(again.surroundChoice, .off)
+    }
+
+    func testASpaceAlreadySetIsLeftAlone() async throws {
+        let client = FakeEngineClient()
+        client.params.spatialWidth = 30
+        let model = await stageModel(client, defaults: makeTestDefaults(name).defaults)
+        XCTAssertEqual(model.surroundChoice, .off)
+        XCTAssertEqual(model.spatialWidth, 30)
+    }
+
+    func testTheOutputFollowsTheDevice() async throws {
+        final class Device: @unchecked Sendable { var uid = "desk" }
+        let device = Device()
+        let client = FakeEngineClient()
+        client.outputKinds = ["desk": .speaker, "buds": .headphone]
+        let model = await stageModel(client, uid: { device.uid }, defaults: makeTestDefaults(name).defaults)
+        // A device read that a write holds back comes with a later poll.
+        func settle() async throws {
+            for _ in 0..<200 {
+                await model.refreshNow()
+                if model.followedOutputUID == device.uid { return }
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            XCTFail("the device was never read")
+        }
+        try await settle()
+        XCTAssertFalse(model.spatialOutputIsHeadphone)
+        device.uid = "buds"
+        try await settle()
+        XCTAssertTrue(model.spatialOutputIsHeadphone)
+        XCTAssertEqual(model.surroundChoice, .auto)
+
+        // Picked by hand for this device: kept when it comes back.
+        model.setSpatialOutput(headphone: false)
+        model.rememberOutput(headphone: false)
+        device.uid = "desk"
+        try await settle()
+        XCTAssertFalse(model.spatialOutputIsHeadphone)
+        device.uid = "buds"
+        try await settle()
+        XCTAssertFalse(model.spatialOutputIsHeadphone)
+
+        // A device that does not say changes nothing.
+        device.uid = "monitor"
+        try await settle()
+        XCTAssertFalse(model.spatialOutputIsHeadphone)
+    }
+
+    func testAnExistingChoiceStaysWithItsDevice() async throws {
+        let client = FakeEngineClient()
+        client.outputKinds = ["desk": .speaker]
+        client.params.spatialMode = 1
+        let model = await stageModel(client, uid: { "desk" }, defaults: makeTestDefaults(name).defaults)
+        for _ in 0..<200 where model.followedOutputUID != "desk" {
+            await model.refreshNow()
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(model.followedOutputUID, "desk")
+        XCTAssertTrue(model.spatialOutputIsHeadphone)
+    }
+
+    func testSpeakerAngleReachesTheEngine() async throws {
+        let client = FakeEngineClient()
+        let model = await stageModel(client, defaults: makeTestDefaults(name).defaults)
+        XCTAssertEqual(model.speakerAngle, 44)
+        model.setSpeakerAngle(20)
+        model.setSpeakerAngle(120)
+        XCTAssertEqual(model.speakerAngle, 80)
+        for _ in 0..<200 where client.speakerAngles.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(client.speakerAngles, [80], "only the last of a drag is sent")
+    }
+
+    func testLoudnessReferenceFollowsTheOutput() async throws {
+        let client = FakeEngineClient()
+        client.outputKinds = ["mini": .speaker, "phones": .headphone]
+        nonisolated(unsafe) var uid = "mini"
+        client.stateReadHandler = {
+            .running(presetId: "custom", revision: 1, outputDeviceUID: uid, capabilities: EngineStatus.loudnessCapability)
+        }
+        let model = RoomcutViewModel(client: client, debounceNanoseconds: 1_000_000, defaults: makeTestDefaults(name).defaults)
+        func settle(on output: String) async throws {
+            for _ in 0..<200 where model.loudnessOutputUID != output || model.pendingLoudness != nil {
+                await model.refreshNow()
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+        try await settle(on: "mini")
+        XCTAssertEqual(client.loudness, [], "speakers start at full volume, the engine's own default")
+
+        model.setLoudness(true)
+        model.setLoudnessReference(0.734)
+        for _ in 0..<200 where client.loudness.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(client.loudness, ["true 0.73"], "only the last of a drag is sent")
+
+        uid = "phones"
+        try await settle(on: "phones")
+        XCTAssertEqual(client.loudness.last?.hasSuffix("0.5"), true)
+        uid = "mini"
+        try await settle(on: "mini")
+        XCTAssertEqual(client.loudness.last?.hasSuffix("0.73"), true, "each output keeps its own reference")
+    }
+
+    // An engine that answers with what it was last sent; `restart` forgets the track.
+    private func playbackModel(_ client: FakeEngineClient, name: String) async -> RoomcutViewModel {
+        client.stateReadHandler = { [unowned client] in
+            var status = EngineStatus.running(presetId: "custom", revision: 1,
+                                              capabilities: EngineStatus.linearPhaseCapability | EngineStatus.trackGainCapability)
+            status.linearPhase = client.linearPhase.last ?? false
+            if let gain = client.trackGains.last {
+                status.trackGainOn = gain.on
+                status.trackGainTarget = gain.target
+                status.trackGainTrack = client.engineRestarted ? 0 : gain.track
+            }
+            return status
+        }
+        let model = RoomcutViewModel(client: client, debounceNanoseconds: 1_000_000, defaults: makeTestDefaults(name).defaults)
+        await model.refreshNow()
+        return model
+    }
+
+    func testLinearPhaseStartsOffAndIsSent() async throws {
+        let client = FakeEngineClient()
+        let model = await playbackModel(client, name: name)
+        XCTAssertTrue(model.linearPhaseAvailable)
+        XCTAssertFalse(model.linearPhaseOn)
+        model.setLinearPhase(false)
+        XCTAssertNil(model.pendingLinearPhase)
+        model.setLinearPhase(true)
+        XCTAssertTrue(model.linearPhaseOn)
+        await model.linearPhaseTask?.value
+        XCTAssertEqual(client.linearPhase, [true])
+        XCTAssertNil(model.pendingLinearPhase)
+        XCTAssertTrue(model.linearPhaseOn)
+    }
+
+    private func settled(_ model: RoomcutViewModel) async {
+        repeat { await model.trackGainTask?.value } while model.pendingTrackGain != nil
+    }
+
+    func testTrackGainRemembersWhatEachTrackMeasured() async throws {
+        let client = FakeEngineClient()
+        let model = await playbackModel(client, name: name)
+        func gain(_ track: PlayingTrack, _ loudness: Double, _ peakDb: Double, _ basis: TrackGain.Basis) -> TrackGain {
+            var value = TrackGain(on: true, target: -14, track: track.id)
+            (value.expected, value.expectedPeakDb, value.basis) = (loudness, peakDb, basis)
+            return value
+        }
+        let song = PlayingTrack(title: "Song", artist: "Band", duration: 0)
+        let other = PlayingTrack(title: "Other", artist: "Band", duration: 100)
+        model.trackChanged(song)
+        await model.refreshNow()
+        XCTAssertFalse(model.trackGainOn)
+        XCTAssertTrue(client.trackGains.isEmpty, "nothing is sent while off")
+
+        model.setTrackGain(true)
+        model.setTrackGainTarget(-13.7)
+        await settled(model)
+        XCTAssertEqual(client.trackGains, [TrackGain(on: true, target: -14, track: song.id)], "only the last of a drag is sent")
+        XCTAssertNil(model.pendingTrackGain)
+        model.trackChanged(PlayingTrack(title: " song", artist: "BAND ", duration: 200))
+        await model.refreshNow()
+        XCTAssertEqual(client.trackGains.count, 1, "a late duration is the same track")
+
+        client.trackLevel = TrackLevel(track: song.id, loudness: -8.5, peakDb: 0.2, seconds: 110)
+        model.trackChanged(other)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last, gain(other, (0.5 * -12 - 8.5) / 1.5, -120, .like), "from the song of the same band")
+        client.trackLevel = TrackLevel(track: other.id, loudness: -20, peakDb: -6, seconds: 30)
+        model.trackChanged(song)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last, gain(song, -8.5, 0.2, .track))
+        model.trackChanged(other)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last, gain(other, -20, -6, .like),
+                       "30 s of 100 is a start, not the whole track")
+
+        model.trackChanged(nil)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last?.track, 0)
+        model.trackChanged(song)
+        await settled(model)
+        let sent = client.trackGains.count
+        await model.refreshNow()
+        XCTAssertEqual(client.trackGains.count, sent)
+        client.engineRestarted = true
+        await model.refreshNow()
+        client.engineRestarted = false
+        await settled(model)
+        XCTAssertEqual(client.trackGains.count, sent + 1, "a restarted engine is told the track again")
+        XCTAssertEqual(client.trackGains.last?.expected, -8.5)
+
+        model.setTrackGain(false)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last?.on, false)
+        let off = client.trackGains.count
+        model.trackChanged(other)
+        await model.refreshNow()
+        XCTAssertEqual(client.trackGains.count, off)
+    }
+
+    func testAlbumTracksAreSentWithTheirAlbum() async throws {
+        let client = FakeEngineClient()
+        let model = await playbackModel(client, name: name)
+        let first = PlayingTrack(title: "One", artist: "Band", album: "Record", duration: 100)
+        let second = PlayingTrack(title: "Two", artist: "Band feat. Guest", album: "record ", duration: 100)
+        XCTAssertEqual(first.albumID, second.albumID)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(PlayingTrack(title: "One", artist: "Band", duration: 1).albumID, 0)
+        XCTAssertTrue(model.keepsAlbumLoudness)
+        model.trackChanged(PlayingTrack(title: "One", artist: "Band", duration: 0))
+        model.setTrackGain(true)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last?.album, 0)
+        model.trackChanged(first)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last?.album, first.albumID, "an album named late")
+        XCTAssertEqual(client.trackGains.last?.track, first.id)
+
+        client.trackLevel = TrackLevel(track: first.id, album: first.albumID, loudness: -9, peakDb: -0.5, seconds: 100)
+        model.trackChanged(second)
+        await settled(model)
+        client.trackLevel = TrackLevel(track: second.id, album: first.albumID, loudness: -14, peakDb: -2, seconds: 100)
+        model.trackChanged(first)
+        await settled(model)
+        model.trackChanged(second)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last?.expected, -9, "the album's loudest track")
+        XCTAssertEqual(client.trackGains.last?.expectedPeakDb, -0.5)
+        XCTAssertEqual(client.trackGains.last?.basis, .track)
+
+        model.setKeepsAlbumLoudness(false)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last?.album, 0)
+        XCTAssertEqual(client.trackGains.last?.expected, -14, "each track on its own")
+        model.setKeepsAlbumLoudness(true)
+        await settled(model)
+        XCTAssertEqual(client.trackGains.last?.expected, -9)
+    }
+
+    func testTracksShareTheirFirstArtist() {
+        func artist(_ name: String) -> UInt64 { PlayingTrack(title: "Song", artist: name, duration: 0).id >> 32 }
+        for name in ["band ", "Band feat. Guest", "BAND ft Guest", "Band, Other", "Band & Other", "Band; Other", "Band x Other"] {
+            XCTAssertEqual(artist(name), artist("Band"), name)
+        }
+        for name in ["Bandx", "The Band", "Other"] { XCTAssertNotEqual(artist(name), artist("Band"), name) }
+        XCTAssertNotEqual(artist("X"), 0)
+        XCTAssertNotEqual(artist("& Co"), 0)
+        XCTAssertEqual(artist(""), 0)
+        XCTAssertNotEqual(PlayingTrack(title: "Song", artist: "", duration: 0).id, 0)
+        XCTAssertEqual(PlayingTrack(title: " ", artist: "Band", duration: 0).id, 0)
+        XCTAssertNotEqual(PlayingTrack(title: "Song", artist: "Band", duration: 0).id,
+                          PlayingTrack(title: "Song", artist: "Band feat. Guest", duration: 0).id)
+    }
+
+    func testAlbumExpectations() {
+        let store = TrackLevelStore()
+        func listen(_ track: UInt64, _ album: UInt64, _ loudness: Double, _ peakDb: Double = -1) {
+            store.remember(TrackLevel(track: track, album: album, loudness: loudness, peakDb: peakDb, seconds: 100))
+        }
+        typealias Expectation = TrackLevelStore.Expectation
+        XCTAssertEqual(store.expectation(track: 1, album: 9, duration: 100), Expectation(loudness: -12))
+        listen(1, 9, -25, -8)
+        XCTAssertEqual(store.expectation(track: 2, album: 9, duration: 100), Expectation(loudness: -18, peakDb: -8, basis: .album),
+                       "one quiet track is not a quiet album")
+        XCTAssertEqual(store.expectation(track: 1, album: 0, duration: 100), Expectation(loudness: -25, peakDb: -8, basis: .track))
+        listen(2, 9, -22, -6)
+        listen(3, 9, -23, -9)
+        XCTAssertEqual(store.expectation(track: 4, album: 9, duration: 100), Expectation(loudness: -22, peakDb: -6, basis: .album))
+        XCTAssertEqual(store.expectation(track: 3, album: 9, duration: 100), Expectation(loudness: -22, peakDb: -6, basis: .track))
+        XCTAssertEqual(store.expectation(track: 3, album: 9, duration: 900).basis, .album, "not half of it")
+        listen(3, 0, -23, -9)
+        XCTAssertEqual(store.record(for: 3)?.album, 9, "a listen without the album does not take it away")
+    }
+
+    func testTrackLevelStoreKeepsTheLongerListenAndForgetsTheOldest() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/levels.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let store = TrackLevelStore(fileURL: file)
+        XCTAssertEqual(store.typicalLoudness, -12)
+        func listen(_ track: UInt64, _ loudness: Double, _ seconds: Double, day: Double = 0) {
+            store.remember(TrackLevel(track: track, loudness: loudness, peakDb: -1, seconds: seconds), at: Date(timeIntervalSince1970: day))
+        }
+        listen(1, -9, 10)
+        XCTAssertNil(store.record(for: 1), "too short to tell")
+        listen(1, -9, 200)
+        listen(1, -15, 30)
+        XCTAssertEqual(store.record(for: 1)?.loudness, -9)
+        listen(1, -10, 170)
+        XCTAssertEqual(store.record(for: 1)?.loudness, -10, "another long listen counts")
+        for track in 2...5 { listen(UInt64(track), -Double(track) - 10, 100, day: 1) }
+        XCTAssertEqual(store.typicalLoudness, -13)
+        for track in 6...(TrackLevelStore.capacity + 1) { listen(UInt64(track), -10, 100, day: 2) }
+        XCTAssertNil(store.record(for: 1))
+        store.waitUntilSaved()
+        let reread = TrackLevelStore(fileURL: file)
+        XCTAssertNil(reread.record(for: 1))
+        XCTAssertEqual(reread.record(for: 5), store.record(for: 5))
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).isEmpty)
+    }
+
+    func testSpeakerDistanceSetsTheAngleAndIsKeptPerOutput() async throws {
+        let client = FakeEngineClient()
+        nonisolated(unsafe) var uid = "desk"
+        let model = await stageModel(client, uid: { uid }, defaults: makeTestDefaults(name).defaults)
+        client.echoesSpeakerAngle = true
+        func settle(on output: String) async throws {
+            for _ in 0..<200 where model.placedOutputUID != output || model.pendingSpeakerAngle != nil {
+                await model.refreshNow()
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+        try await settle(on: "desk")
+        XCTAssertFalse(model.speakerDistanceOn)
+        XCTAssertEqual(client.speakerAngles, [])
+
+        model.setSpeakerDistanceOn(true)
+        XCTAssertEqual(model.speakerPlacement, SpeakerPlacement(on: true, distance: 1.0, spacing: 0.8))
+        XCTAssertEqual(model.speakerAngle, 44, "turning it on changes nothing yet")
+        model.setSpeakerDistance(2.0)
+        XCTAssertEqual(model.speakerAngle, 23)
+        model.setSpeakerSpacing(1.5)
+        XCTAssertEqual(model.speakerAngle, 41)
+        model.setSpeakerDistance(9)
+        XCTAssertEqual(model.speakerPlacement?.distance, 5)
+        XCTAssertEqual(model.speakerAngle, 17)
+
+        uid = "tv"
+        try await settle(on: "tv")
+        XCTAssertFalse(model.speakerDistanceOn)
+        XCTAssertEqual(model.speakerAngle, 44, "no distance there: the angle set by hand")
+        uid = "desk"
+        try await settle(on: "desk")
+        XCTAssertEqual(model.speakerPlacement, SpeakerPlacement(on: true, distance: 5, spacing: 1.5))
+        XCTAssertEqual(model.speakerAngle, 17)
+        model.setSpeakerDistanceOn(false)
+        XCTAssertEqual(model.speakerAngle, 44)
+    }
+
     func testCrossfeedStepsAsideWhenSomethingElsePlacesTheSpeakers() async throws {
         let caps = EngineStatus.spatialParamsCapability | EngineStatus.upmixCapability
         let client = FakeEngineClient()
@@ -1199,7 +1598,11 @@ final class FakeEngineClient: EngineClientProtocol {
     var stateReadHandler: (@MainActor () -> EngineStatus)?
 
     func getState() async throws -> EngineStatus {
-        if let stateReadHandler { return await stateReadHandler() }
+        if let stateReadHandler {
+            var status = await stateReadHandler()
+            if echoesSpeakerAngle { status.speakerAngle = speakerAngles.last ?? 44 }
+            return status
+        }
         if failNextState {
             failNextState = false
             throw EngineClientError.transport(-1)
@@ -1251,6 +1654,24 @@ final class FakeEngineClient: EngineClientProtocol {
         return audioAppClients
     }
     func setAppVolumes(_ volumes: [String: Double]) async throws { appVolumeWrites.append(volumes) }
+
+    var loudness: [String] = []
+    func setLoudness(_ on: Bool, reference: Double) async throws { loudness.append("\(on) \(reference)") }
+    var linearPhase: [Bool] = []
+    func setLinearPhase(_ on: Bool) async throws { linearPhase.append(on) }
+    var trackGains: [TrackGain] = []
+    var trackLevel = TrackLevel(track: 0, loudness: -70, peakDb: -120, seconds: 0)
+    func setTrackGain(_ gain: TrackGain) async throws -> TrackLevel {
+        trackGains.append(gain)
+        defer { trackLevel = TrackLevel(track: gain.track, loudness: -70, peakDb: -120, seconds: 0) }
+        return trackLevel
+    }
+    var engineRestarted = false
+    var echoesSpeakerAngle = false
+    var speakerAngles: [Double] = []
+    func setSpeakerAngle(_ degrees: Double) async throws { speakerAngles.append(degrees) }
+    var outputKinds: [String: OutputKind] = [:]
+    func outputKind(for uid: String) -> OutputKind { outputKinds[uid] ?? .unknown }
 
     var suspensions: [Int] = []
     func suspendSpatial(seconds: Int) async throws { suspensions.append(seconds) }

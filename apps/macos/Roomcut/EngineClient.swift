@@ -21,6 +21,11 @@ public protocol EngineClientProtocol: AnyObject {
     func setPreset(_ presetId: String) async throws
     func setBypass(_ on: Bool) async throws
     func suspendSpatial(seconds: Int) async throws
+    func setSpeakerAngle(_ degrees: Double) async throws
+    func setLoudness(_ on: Bool, reference: Double) async throws
+    func setLinearPhase(_ on: Bool) async throws
+    // Returns what the track before it measured.
+    func setTrackGain(_ gain: TrackGain) async throws -> TrackLevel
     // Per-app volume on the Roomcut device (no engine involved).
     func audioApps() async throws -> [AudioAppClient]
     func setAppVolumes(_ volumes: [String: Double]) async throws
@@ -36,6 +41,7 @@ public protocol EngineClientProtocol: AnyObject {
     func outputDevices() -> [OutputDeviceChoice]
     func setOutputDevice(_ uid: String) async throws
     func audioFormat(for uid: String) -> AudioFormatInfo?
+    func outputKind(for uid: String) -> OutputKind
     func deviceFormatOptions(for uid: String) -> [DeviceFormatOption]
     func setDeviceFormat(uid: String, sampleRate: Double, bitDepth: Int) async throws
     func volumeGet() -> Double?
@@ -75,6 +81,11 @@ public extension EngineClientProtocol {
     }
     func getComparison() async throws -> EngineComparisonState { throw EngineClientError.transport(-3) }
     func suspendSpatial(seconds: Int) async throws { throw EngineClientError.transport(-3) }
+    func setSpeakerAngle(_ degrees: Double) async throws { throw EngineClientError.transport(-3) }
+    func setLoudness(_ on: Bool, reference: Double) async throws { throw EngineClientError.transport(-3) }
+    func setLinearPhase(_ on: Bool) async throws { throw EngineClientError.transport(-3) }
+    func setTrackGain(_ gain: TrackGain) async throws -> TrackLevel { throw EngineClientError.transport(-3) }
+    func outputKind(for uid: String) -> OutputKind { .unknown }
     func audioApps() async throws -> [AudioAppClient] { throw EngineClientError.transport(-3) }
     func setAppVolumes(_ volumes: [String: Double]) async throws { throw EngineClientError.transport(-3) }
     // Live head orientation. Fire-and-forget by design: at the tracker's rate a
@@ -190,6 +201,13 @@ public final class LiveEngineClient: EngineClientProtocol {
             Self.rememberComparisonVersion(for: c.capabilities)
             s.volumeBoost = c.volumeBoost
             s.engineLatencyMs = c.engineLatencyMs
+            if c.speakerAngle > 0 { s.speakerAngle = c.speakerAngle }
+            s.loudnessOn = c.loudnessOn != 0
+            if c.loudnessReference > 0 { s.loudnessReference = c.loudnessReference }
+            s.linearPhase = c.linearPhase != 0
+            s.trackGainOn = c.trackGainOn != 0
+            if c.trackGainTarget < 0 { s.trackGainTarget = c.trackGainTarget }
+            s.trackGainTrack = c.trackGainTrack
             s.systemBedRenderer = c.bedRenderer != 0
             s.bedPersonalizedHrtf = c.bedPersonalizedHrtf != 0
             s.bedExternalGain = c.bedExternalGain
@@ -285,6 +303,43 @@ public final class LiveEngineClient: EngineClientProtocol {
             let rc = roomcutClientSuspendSpatial(Int32(seconds))
             guard rc == 0 else { throw EngineClientError.transport(rc) }
         }
+    }
+
+    public func setSpeakerAngle(_ degrees: Double) async throws {
+        try await runOnQueue {
+            let rc = roomcutClientSetSpeakerAngle(degrees)
+            guard rc == 0 else { throw EngineClientError.transport(rc) }
+        }
+    }
+
+    public func setLoudness(_ on: Bool, reference: Double) async throws {
+        try await runOnQueue {
+            let rc = roomcutClientSetLoudness(on ? 1 : 0, reference)
+            guard rc == 0 else { throw EngineClientError.transport(rc) }
+        }
+    }
+
+    public func setLinearPhase(_ on: Bool) async throws {
+        try await runOnQueue {
+            let rc = roomcutClientSetLinearPhase(on ? 1 : 0)
+            guard rc == 0 else { throw EngineClientError.transport(rc) }
+        }
+    }
+
+    public func setTrackGain(_ gain: TrackGain) async throws -> TrackLevel {
+        try await runOnQueue {
+            var request = RoomcutClientTrackGain(on: gain.on ? 1 : 0, target: gain.target, track: gain.track,
+                                                 album: gain.album, expected: gain.expected,
+                                                 expectedPeakDb: gain.expectedPeakDb, basis: gain.basis.rawValue)
+            var level = RoomcutClientTrackLevel()
+            let rc = roomcutClientSetTrackGain(&request, &level)
+            guard rc == 0 else { throw EngineClientError.transport(rc) }
+            return TrackLevel(track: level.track, album: level.album, loudness: level.loudness, peakDb: level.peakDb, seconds: level.seconds)
+        }
+    }
+
+    public func outputKind(for uid: String) -> OutputKind {
+        OutputKind(rawValue: Int(roomcutClientOutputKind(uid))) ?? .unknown
     }
 
     public func audioApps() async throws -> [AudioAppClient] {

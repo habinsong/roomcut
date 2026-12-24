@@ -25,16 +25,11 @@ public:
         // drift over ~1-2 s (a gentle swell), far below any audible modulation rate.
         corrAlpha_ = 1.0 - std::exp(-1.0 / (fs_ * 0.25));
         adaptSmoothA_ = 1.0 - std::exp(-1.0 / (fs_ * 0.70));
-        // RACE: ~90 us cancellation delay; headphone crossfeed ITD ~0.3 ms.
-        raceDelay_ = std::max<std::size_t>(1, (std::size_t)std::lround(fs_ * 90.0e-6));
-        if (raceDelay_ >= kMaxDelay) raceDelay_ = kMaxDelay - 1;
         cfDelay_ = std::max<std::size_t>(1, (std::size_t)std::lround(fs_ * 260.0e-6)); // ITD ~260us @ ±30°
         if (cfDelay_ >= kMaxDelay) cfDelay_ = kMaxDelay - 1;
         binShadowA_ = 1.0 - std::exp(-2.0 * kPi * 1500.0 / fs_);  // head-shadow LPF ~1.5 kHz
         pinnaDelay_ = std::max<std::size_t>(1, (std::size_t)std::lround(fs_ / (2.0 * 7500.0))); // ~7.5 kHz notch
         if (pinnaDelay_ >= kMaxDelay) pinnaDelay_ = kMaxDelay - 1;
-        raceHpA_ = 1.0 / (1.0 + 2.0 * kPi * 250.0 / fs_);     // 1st-order HP ~250 Hz
-        raceLpA_ = 1.0 - std::exp(-2.0 * kPi * 4500.0 / fs_); // 1st-order LP ~4.5 kHz
         surrLpA_ = 1.0 - std::exp(-2.0 * kPi * 4000.0 / fs_); // surround behind-cue roll-off ~4 kHz
         // Surround ambience taps in TIME, not fixed sample counts: the old
         // constexpr 252 / 393 were ~5.25 ms / ~8.19 ms only at 48 kHz and shrank
@@ -66,24 +61,20 @@ public:
         centerFocus_ = clamp(centerFocus, 0.0, 200.0);
         crossfeed_ = clamp(crossfeed, 0.0, 100.0);
         roomReduce_ = clamp(roomReduce, 0.0, 200.0);
-        // mode: 0 = speaker (XTC), 1 = headphone, 2 = headphone+surround,
-        //       3 = speaker+surround. Output device and surround are independent.
+        // mode: 0 = speaker, 1 = headphone, 2 = headphone+surround, 3 = speaker+
+        // surround. On speakers only the width shaping below runs here; what
+        // reaches past the speakers is SpeakerStage's.
         const int m = (int)std::lround(mode);
         headphone_ = (m == 1 || m == 2);   // binaural path (in-head virtual speakers)
-        surround_ = (m == 2 || m == 3);    // virtual surround (ambience field) added
-        speakerSurround_ = (m == 3);       // surround layered on the speaker (XTC) path
+        surround_ = (m == 2);              // virtual surround (ambience field) added
         // A route that was not processing has stale delay samples. DSPChain
         // retains the outgoing path during its fade, so clear only this target.
         if ((!hadCrossfeed && crossfeed_ > 0.0) || wasHeadphone != headphone_ || wasSurround != surround_)
             resetDelays();
-        // Speaker XTC strength comes from the crossfeed/"Crosstalk 3D" amount,
-        // eased ASYMPTOTICALLY toward a sub-1 ceiling instead of clamped:
-        // raceGain_ >= 1 would self-oscillate (the recursion feeds back), so a hard
-        // cap would leave the top of the slider dead; the exponential approach
-        // keeps it rising smoothly the whole way.
-        const double cf01 = crossfeed_ * 0.01;
-        raceGain_ = kRaceGainCeil * (1.0 - std::exp(-kRaceDrive * cf01));
-
+        const bool wasNeutral = neutral_;
+        neutral_ = width_ == 0.0 && centerFocus_ == 0.0 && roomReduce_ == 0.0 && !surround_
+            && (crossfeed_ == 0.0 || !headphone_);
+        if (wasNeutral && !neutral_) resetBands();
         // --- Precompute the per-band side gains here (not per sample) -------------
         // All the transcendental work (exp) and the widen/narrow branch happen once
         // per parameter change instead of once per sample → the render path is just
@@ -136,19 +127,21 @@ public:
     }
 
     void reset() {
-        sideLp1_ = sideLp2_ = sideLp3_ = 0.0;
-        envLL_ = envRR_ = envLR_ = 0.0;
-        adaptAmt_ = 0.0;
+        resetBands();
         resetDelays();
     }
 
 private:
+    void resetBands() {
+        sideLp1_ = sideLp2_ = sideLp3_ = 0.0;
+        envLL_ = envRR_ = envLR_ = 0.0;
+        adaptAmt_ = 0.0;
+    }
     void resetDelays() {
         for (std::size_t i = 0; i < kMaxDelay; ++i) {
-            raceSide_[i] = cfL_[i] = cfR_[i] = pinnaL_[i] = pinnaR_[i] = 0.0;
+            cfL_[i] = cfR_[i] = pinnaL_[i] = pinnaR_[i] = 0.0;
         }
-        raceWrite_ = cfWrite_ = pinnaWrite_ = 0;
-        raceHpX_ = raceHpY_ = raceLp_ = 0.0;
+        cfWrite_ = pinnaWrite_ = 0;
         cfShadowL_ = cfShadowR_ = 0.0;
         surrLpL_ = surrLpR_ = 0.0;
         for (std::size_t i = 0; i < kSurrLen; ++i) surrLine_[i] = 0.0;
@@ -157,7 +150,7 @@ private:
 
 public:
     inline void processFrame(float* frame, std::size_t channels) {
-        if (channels < 2) {
+        if (channels < 2 || neutral_) {
             return;
         }
 
@@ -235,8 +228,8 @@ public:
         // from the centre" stage: a first-order all-pass added anti-symmetrically is
         // mono-safe but NOT image-safe — at each frequency it adds vs subtracts a
         // phase-rotated copy of the mid, which gave the centre a frequency-dependent
-        // lateral tilt (the vocal drifted left as width rose, worst on the speaker/RACE
-        // path). All the requested extra width now comes from the side gain above,
+        // lateral tilt (the vocal drifted left as width rose, worst on
+        // speakers). All the requested extra width now comes from the side gain above,
         // which only acts on genuine stereo content.
         //
         // The virtual surround field is built from this genuine programme side only, so
@@ -244,9 +237,8 @@ public:
         // stage adds nothing — decorrelate the surround, not the centre.
         const double programmeSide = outSide;
 
-        // The "crossfeed" control means opposite things on the two playback systems
-        // (per the spatial methodology): a binaural reshape on headphones, RACE
-        // crosstalk cancellation on speakers.
+        // Crossfeed is a headphone matter. The same control drives SpeakerStage on
+        // speakers, further down the chain.
         if (headphone_) {
             // Parametric binaural: render L/R as virtual speakers at ±30°. Each
             // channel reaches the OPPOSITE ear delayed (ITD), head-shadowed (LPF),
@@ -302,29 +294,6 @@ public:
                 outLeft  += g * ambL;
                 outRight += g * ambR;
             }
-        } else {
-            // Speaker crosstalk cancellation (XTC) via RACE: subtract a delayed,
-            // band-limited copy of the opposite output and feed the result back
-            // (recursive higher-order cancellation). Image spreads beyond the
-            // speakers; bass stays clean (band-limited, ~250 Hz–6 kHz). Runs even
-            // at zero strength (raceGain_ = 0 → transparent) so the recursion stays
-            // warm and toggling is click-free.
-            processRace(outLeft, outRight);
-            if (speakerSurround_) {
-                // Speaker surround: no binaural (speakers aren't in-head). RACE already
-                // spreads the image beyond the speakers; layer a light, left/right-
-                // symmetric decorrelated ambience on top for envelopment. Gentler than
-                // headphones because the room itself already supplies reflections.
-                // Built from the genuine programme side (not the decorrelated/RACE
-                // output) so a centred vocal stays centred — see programmeSide above.
-                // Same base amount as the headphone path: the toggle must be audible
-                // even with Crosstalk 3D at 0 (see kSurrBase).
-                double ambL, ambR;
-                surroundAmbience(programmeSide, ambL, ambR);
-                const double g = 1.2 * (kSurrBase + (1.0 - kSurrBase) * crossfeed);
-                outLeft  += g * ambL;
-                outRight += g * ambR;
-            }
         }
 
         frame[0] = static_cast<float>(outLeft);
@@ -368,7 +337,8 @@ private:
     double centerFocus_ = 0.0;
     double crossfeed_ = 0.0;
     double roomReduce_ = 0.0;
-    bool headphone_ = false;   // false = speaker (XTC), true = headphone (crossfeed)
+    bool neutral_ = true;       // every control at rest: frames pass untouched
+    bool headphone_ = false;   // true = crossfeed renders here
     // Four-band side shuffler: complementary one-pole crossover coeffs (set in
     // prepare) + their LP states. bBass/bLowMid/bMid/bAir sum back to the side.
     double xover1Coef_ = 0.031980;   // ~250 Hz
@@ -398,25 +368,7 @@ private:
     static constexpr double kAdaptWidthHeadroom = 0.15; // how far past the set width the lift may go
     static constexpr double kWidenMidMakeup = 0.25; // mid lift at +100 widen (~+1.9 dB) → vocal stays present
 
-    // --- RACE crosstalk canceller (speaker mode) ----------------------------
-    // A delayed, band-limited copy of the output fed back into it (recursive
-    // higher-order cancellation), on the SIDE component only. Split into mid and
-    // side, the classic cross-coupled RACE does two things: it widens the side
-    // (positive feedback) and runs the mid through a comb (negative feedback).
-    // The mid comb moves nothing — a centred source stays centred — but a single
-    // speaker, or anything that folds to mono, hears nothing else, so it only
-    // cost level and tone there. Measured on eight recordings at +-15 deg
-    // speakers (2026-09-18): for the same ear width (IACCa 0.70) the cross-coupled
-    // form cost the mono sum 1.8 dB with 2.7 dB of ear colour; side-only leaves
-    // the mono sum bit-for-bit and colours 2.2 dB. Side-only widens half as much
-    // for the same gain, so the drive is doubled: the slider reads as before
-    // (the old 20 and the new 20 measured the same ear width, 0.753 / 0.752).
-    // Band-limited to roughly 250 Hz–4.5 kHz so the bass and the very top stay
-    // clean. Time-domain, per-sample, no look-ahead.
     static constexpr std::size_t kMaxDelay = 256;  // 768k * ~250us, with margin
-    static constexpr double kRaceGainCeil = 0.90;  // stability asymptote: the XTC drive
-                                                   // approaches but never reaches 1
-    static constexpr double kRaceDrive = 2.0 / kRaceGainCeil;
 
     // --- "2x strength" mapping curves (multiplicative, monotonic, no dead zone) ------
     // Side attenuation (Room/Center) decays exponentially: e^(-k) at the slider top.
@@ -425,13 +377,6 @@ private:
     // Narrow width decays exponentially toward mono (strictly positive, never inverts).
     static constexpr double kNarrowHigh = 4.6051702;   // ln(100): −100 → treble side ×0.01
     static constexpr double kNarrowLow = 0.63;         // −100 → bass side ×0.53
-    double raceSide_[kMaxDelay] = {0.0};
-    std::size_t raceWrite_ = 0;
-    std::size_t raceDelay_ = 8;
-    double raceGain_ = 0.0;     // set from crossfeed amount (speaker mode)
-    double raceHpA_ = 0.95;     // 1st-order high-pass coeff (~250 Hz)
-    double raceLpA_ = 0.5;      // 1st-order low-pass coeff (~4.5 kHz)
-    double raceHpX_ = 0.0, raceHpY_ = 0.0, raceLp_ = 0.0;   // band-limit states
 
     // --- Headphone parametric binaural (virtual speakers at ±30°) -----------
     // Each input reaches the OPPOSITE ear delayed (ITD, spherical head ~260 us),
@@ -457,7 +402,6 @@ private:
     // enveloping virtual back/side field. Not real 5.1/7.1 channels (impossible
     // self-contained on a 2ch device); an ambience-based virtual surround.
     bool surround_ = false;
-    bool speakerSurround_ = false;     // mode 3: surround layered on the speaker path
     // Surround ON always contributes at least this fraction of the full envelopment;
     // the crossfeed amount scales the rest (full slider = unchanged old strength).
     static constexpr double kSurrBase = 0.40;
@@ -471,27 +415,6 @@ private:
     std::size_t surrWrite_ = 0;
     double surrLpL_ = 0.0, surrLpR_ = 0.0;  // per-side ~4 kHz roll-off states
     double surrLpA_ = 0.3;             // ~4 kHz roll-off (distance/behind cue)
-
-    // Band-limit the cancellation feed: 1st-order high-pass (keep bass out of the
-    // canceller) then 1st-order low-pass (tame the top).
-    inline double raceBand(double x) {
-        const double hp = raceHpA_ * (raceHpY_ + x - raceHpX_);  // high-pass (~250 Hz)
-        raceHpX_ = x; raceHpY_ = hp;
-        raceLp_ += raceLpA_ * (hp - raceLp_);                    // low-pass (~4.5 kHz)
-        return raceLp_;
-    }
-
-    // One RACE step on the stereo output (in/out by reference): the side widens,
-    // the mid — and so the mono sum — passes untouched.
-    inline void processRace(double& outL, double& outR) {
-        const std::size_t rp = (raceWrite_ + kMaxDelay - raceDelay_) % kMaxDelay;
-        const double mid = 0.5 * (outL + outR);
-        const double side = 0.5 * (outL - outR) + raceGain_ * raceBand(raceSide_[rp]);
-        raceSide_[raceWrite_] = side;               // feed back (recursion via delay)
-        raceWrite_ = (raceWrite_ + 1) % kMaxDelay;
-        outL = mid + side;
-        outR = mid - side;
-    }
 };
 
 }

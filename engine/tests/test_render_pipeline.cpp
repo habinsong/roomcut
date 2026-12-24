@@ -255,7 +255,56 @@ static void testMatchedComparisonReachesTheRenderPath() {
           "the quieter selected preset and louder reference retain the correct gains");
 }
 
+static void testTrackGainAndLinearPhaseReachTheRenderPath() {
+    struct Tone {
+        uint64_t at = 0;
+        static uint32_t read(void* context, float* out, uint32_t frames, uint32_t channels) {
+            auto& tone = *static_cast<Tone*>(context);
+            for (uint32_t f = 0; f < frames; ++f, ++tone.at) {
+                for (uint32_t c = 0; c < channels; ++c) out[f * channels + c] = static_cast<float>(0.1 * std::sin(2 * M_PI * 1000 * tone.at / 48000));
+            }
+            return frames;
+        }
+    } tone;
+    RenderPipeline pipeline;
+    pipeline.prepare(48000, 48000, ChainParams::flat());
+    std::vector<float> output(512 * 2);
+    float reportedMs = 0;
+    const auto play = [&](double seconds) {
+        for (int i = 0; i < seconds * 48000 / 512; ++i) reportedMs = pipeline.render(output.data(), 512, &Tone::read, &tone, 1).latencyMs;
+        float peak = 0;
+        for (float x : output) peak = std::max(peak, std::fabs(x));
+        return 20 * std::log10(peak / 0.1);
+    };
+    const double before = pipeline.latencySeconds();
+    CHECK(std::fabs(play(0.5)) < 0.01 && pipeline.trackLevel().track == 0, "off: no gain, nothing measured");
+    TrackGainSettings track;
+    track.on = true;
+    track.basis = TrackGainSettings::kTrack;
+    track.track = 7;
+    track.expected = -10;
+    allocations = 0;
+    countAllocations = true;
+    pipeline.setTrackGain(track);
+    pipeline.setLinearPhase(true);
+    const double played = play(3);
+    countAllocations = false;
+    CHECK(allocations == 0, "neither allocates while rendering");
+    CHECK(std::fabs(played + 6) < 0.05 && std::fabs(pipeline.trackGainDb() + 6) < 0.05, "the track plays at the target");
+    const TrackLevel level = pipeline.trackLevel();
+    CHECK(level.track == 7 && std::fabs(level.loudness + 20) < 0.1 && level.seconds > 1, "and is measured before its gain");
+    CHECK(pipeline.latencySeconds() - before > 0.022 && reportedMs > 22, "linear phase reports its delay");
+    pipeline.setBypass(true);
+    CHECK(std::fabs(play(1)) < 0.01, "bypass: neither");
+    pipeline.setBypass(false);
+    pipeline.setLinearPhase(false);
+    track.on = false;
+    pipeline.setTrackGain(track);
+    CHECK(std::fabs(play(3)) < 0.01 && pipeline.latencySeconds() == before, "and off again");
+}
+
 int main() {
+    testTrackGainAndLinearPhaseReachTheRenderPath();
     for (double rate : {44100., 48000., 96000., 192000., 384000., 768000.}) {
         for (uint32_t frames : {1u, 64u, 257u, 1024u, 8193u}) testSilenceAndRecovery(rate, rate, frames);
     }

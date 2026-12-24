@@ -8,7 +8,7 @@ namespace roomcut {
 struct VolumeController::State {
     AudioDeviceID source = kAudioObjectUnknown;
     DeviceVolume hardware;
-    std::atomic<float> boost{1}, renderGain{1};
+    std::atomic<float> boost{1}, renderGain{1}, attenuationDb{0};
     float lastScalar = -1;
     bool active = true, retryHardware = false;
 };
@@ -27,6 +27,10 @@ void VolumeController::apply(State& state, bool force) {
     // Without a hardware volume the engine applies macOS's own curve; a silent
     // scalar stays silent even when the hardware took the write.
     const float software = hardware && scalar > 0 ? 1.0f : roomcut_volume_gain(scalar);
+    if (scalar > 0) {
+        state.attenuationDb.store(-roomcut_volume_scalar_to_db(scalar) - 20.0f * std::log10(state.boost.load(std::memory_order_relaxed)),
+                                  std::memory_order_relaxed);
+    }
     state.renderGain.store(software * state.boost.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
@@ -61,6 +65,7 @@ void VolumeController::setBoost(float boost) {
     dispatch_sync(queue_, ^{ state->boost.store(boost, std::memory_order_relaxed); apply(*state, true); });
 }
 float VolumeController::boost() const { return state_->boost.load(std::memory_order_relaxed); }
+float VolumeController::attenuationDb() const { return state_->attenuationDb.load(std::memory_order_relaxed); }
 float VolumeController::renderGain() const { return state_->renderGain.load(std::memory_order_relaxed); }
 void VolumeController::poll() {
     if (stopped_) return;

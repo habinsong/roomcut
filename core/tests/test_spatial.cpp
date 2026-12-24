@@ -95,49 +95,6 @@ static void test_headphone_crossfeed_preserves_centre() {
     CHECK(std::sqrt(errSq / refSq) < 1e-6, "headphone crossfeed keeps a centred signal centred");
 }
 
-static void test_speaker_xtc_drives_opposite_antiphase() {
-    Spatial spatial;
-    spatial.prepare(48000.0);
-    spatial.setParams(0.0, 0.0, 100.0, 0.0, 0.0);   // speaker mode → RACE XTC SUBTRACTS
-    // RACE is delay-based + band-limited (DC removed), so feed a tone on the left
-    // only and check the right output it injects is anti-phase (XTC pushes the
-    // opposite channel out of phase → image spreads beyond the speakers).
-    double lr = 0.0, rr = 0.0;
-    for (int i = 0; i < 8000; ++i) {
-        const float s = static_cast<float>(0.40 * std::sin(2.0 * M_PI * 1000.0 * i / 48000.0));
-        float frame[2] = {s, 0.0f};
-        spatial.processFrame(frame, 2);
-        if (i >= 2000) { lr += (double)s * frame[1]; rr += (double)frame[1] * frame[1]; }
-    }
-    CHECK(rr > 1e-6, "speaker XTC injects signal into the opposite (silent) channel");
-    CHECK(lr < 0.0, "speaker XTC drives opposite channel anti-phase");
-}
-
-// Crosstalk 3D widens the side and nothing else: a single speaker, or anything
-// that folds to mono, hears L+R, which has to come out exactly as it went in.
-// The cross-coupled RACE it replaced ran the mid through a comb and cost the
-// mono sum up to 2.8 dB on music (measured 2026-09-18).
-static void test_speaker_xtc_leaves_the_mono_sum_alone() {
-    Spatial spatial;
-    spatial.prepare(48000.0);
-    spatial.setParams(0.0, 0.0, 100.0, 0.0, 0.0);   // speaker, full Crosstalk 3D
-    std::mt19937 rng(7);
-    std::normal_distribution<double> n(0.0, 0.1);
-    double worst = 0.0, sideIn = 0.0, sideOut = 0.0;
-    for (int i = 0; i < 48000; ++i) {
-        const double common = n(rng), l = common + n(rng), r = common + n(rng);
-        float frame[2] = {static_cast<float>(l), static_cast<float>(r)};
-        const double monoIn = static_cast<double>(frame[0]) + frame[1];
-        const double sIn = 0.5 * (static_cast<double>(frame[0]) - frame[1]);
-        spatial.processFrame(frame, 2);
-        worst = std::max(worst, std::fabs(static_cast<double>(frame[0]) + frame[1] - monoIn));
-        const double sOut = 0.5 * (static_cast<double>(frame[0]) - frame[1]);
-        if (i >= 4800) { sideIn += sIn * sIn; sideOut += sOut * sOut; }
-    }
-    CHECK(worst < 1e-5, "Crosstalk 3D leaves L+R untouched");
-    CHECK(sideOut > sideIn * 1.2, "Crosstalk 3D still widens the side");
-}
-
 // Block-level side RMS over a sustained anti-phase 440 Hz tone (L=+s, R=-s):
 // the input is pure side, so the output side RMS is exactly the width/room
 // sideGain. Mirrors the e2e harness (sim --stereo + analyze-dump.py --stereo).
@@ -374,27 +331,6 @@ static void test_surround_keeps_lr_balanced(double mode, const char* what) {
     CHECK(imbalance < 0.03, what);
 }
 
-// Speaker surround (mode 3) layers an ambience field on top of the pure XTC
-// (mode 0) — the two outputs must differ for the same input.
-static void test_speaker_surround_adds_field() {
-    Spatial xtc, surr;
-    xtc.prepare(48000.0);
-    surr.prepare(48000.0);
-    xtc.setParams(0.0, 0.0, 100.0, 0.0, 0.0);    // speaker, no surround
-    surr.setParams(0.0, 0.0, 100.0, 0.0, 3.0);   // speaker + surround
-    double diffSq = 0.0;
-    const int n = 8000;
-    for (int i = 0; i < n; ++i) {
-        const float l = static_cast<float>(0.30 * std::sin(2.0 * M_PI * 440.0 * i / 48000.0));
-        const float r = static_cast<float>(0.25 * std::sin(2.0 * M_PI * 557.0 * i / 48000.0));
-        float fx[2] = {l, r}, fs[2] = {l, r};
-        xtc.processFrame(fx, 2);
-        surr.processFrame(fs, 2);
-        if (i >= 2000) diffSq += (fx[0] - fs[0]) * (fx[0] - fs[0]) + (fx[1] - fs[1]) * (fx[1] - fs[1]);
-    }
-    CHECK(diffSq > 1e-3, "speaker surround adds an ambience field on top of XTC");
-}
-
 // Regression: the Surround toggle must be audible ON ITS OWN — with the
 // crossfeed/Crosstalk slider at 0 (e.g. the headphone Widen preset), surround
 // used to scale purely with crossfeed and the toggle did nothing.
@@ -418,39 +354,10 @@ static void test_surround_works_with_zero_crossfeed(double offMode, double onMod
 }
 
 // Regression: with surround ON and the Space width raised, a CENTRED (mono) vocal
-// must stay centred (12 o'clock). The virtual surround field is built from the genuine
-// programme side only, so a pure-centre input drives zero ambience — speaker surround
-// (mode 3) must then produce exactly the same output as plain XTC (mode 0). Before the
-// fix the surround read the centre-derived decorrelation and the unequal delay taps
-// pulled the vocal off-centre (toward 11 o'clock), worsening as width rose.
-static void test_surround_keeps_centre_speaker() {
-    Spatial xtc, surr;
-    xtc.prepare(48000.0);
-    surr.prepare(48000.0);
-    xtc.setParams(100.0, 0.0, 100.0, 0.0, 0.0);    // speaker, full width, no surround
-    surr.setParams(100.0, 0.0, 100.0, 0.0, 3.0);   // speaker + surround, full width
-    double diffSq = 0.0, refSq = 0.0;
-    const int n = 12000;
-    for (int i = 0; i < n; ++i) {
-        const float m = static_cast<float>(0.30 * std::sin(2.0 * M_PI * 700.0 * i / 48000.0));
-        float fx[2] = {m, m}, fs[2] = {m, m};   // pure centre (L == R)
-        xtc.processFrame(fx, 2);
-        surr.processFrame(fs, 2);
-        if (i >= 2000) {
-            diffSq += (double)(fx[0]-fs[0])*(fx[0]-fs[0]) + (double)(fx[1]-fs[1])*(fx[1]-fs[1]);
-            refSq  += (double)fx[0]*fx[0] + (double)fx[1]*fx[1];
-        }
-    }
-    CHECK(std::sqrt(diffSq / refSq) < 1e-6,
-          "speaker surround leaves a centred vocal identical to plain XTC (no left pull)");
-}
-
-// Headphone counterpart. The headphone surround/no-surround pair also differs by a
-// deliberate, light crossfeed-amount tweak, so the surround-OFF output isn't bit-
-// identical here — but for a CENTRED vocal it must stay within ~1%. Before the fix the
-// centre-derived decorrelation leaked into the surround taps and pushed this well past
-// 8% (the audible left drift). A single 700 Hz tone is the worst case for the leak
-// (the all-pass decorrelation is concentrated at one frequency).
+// must stay centred (12 o'clock). The virtual surround field is built from the
+// genuine programme side only, so a pure-centre input drives zero ambience. Before
+// the fix the surround read the centre-derived decorrelation and the unequal delay
+// taps pulled the vocal off-centre (toward 11 o'clock), worsening as width rose.
 static void test_surround_keeps_centre_headphone() {
     Spatial s1, s2;
     s1.prepare(48000.0);
@@ -480,8 +387,6 @@ int main() {
     test_center_focus_boosts_mid();
     test_headphone_crossfeed_feeds_into_right();
     test_headphone_crossfeed_preserves_centre();
-    test_speaker_xtc_drives_opposite_antiphase();
-    test_speaker_xtc_leaves_the_mono_sum_alone();
     test_width_is_frequency_dependent();
     test_width_range_extends_past_100();
     test_center_and_damping_reach_200();
@@ -491,11 +396,7 @@ int main() {
     test_room_attenuates_side_block();
     test_mono_source_stays_centred();
     test_surround_keeps_lr_balanced(2.0, "headphone surround keeps L/R balanced");
-    test_surround_keeps_lr_balanced(3.0, "speaker surround keeps L/R balanced");
-    test_speaker_surround_adds_field();
     test_surround_works_with_zero_crossfeed(1.0, 2.0, "headphone surround audible with crossfeed 0");
-    test_surround_works_with_zero_crossfeed(0.0, 3.0, "speaker surround audible with crosstalk 0");
-    test_surround_keeps_centre_speaker();
     test_surround_keeps_centre_headphone();
 
     if (g_failures == 0) {

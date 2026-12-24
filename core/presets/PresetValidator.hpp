@@ -91,7 +91,7 @@ public:
         checkRange(r, p.roomType, 0.0, 3.0, "roomType");
         if (std::isfinite(p.roomType) && p.roomType != std::round(p.roomType)) r.fail("roomType is not an integer");
         checkRange(r, p.roomAmount, PresetBounds::kRoomAmountMin, PresetBounds::kRoomAmountMax, "roomAmount");
-        checkRange(r, p.surroundType, 0.0, 3.0, "surroundType");
+        checkRange(r, p.surroundType, 0.0, ChainParams::kSurroundAuto, "surroundType");
         if (std::isfinite(p.surroundType) && p.surroundType != std::round(p.surroundType))
             r.fail("surroundType is not an integer");
         checkRange(r, p.centerWidth, PresetBounds::kUpmixSteerMin, PresetBounds::kUpmixSteerMax, "centerWidth");
@@ -134,7 +134,7 @@ public:
         if (p.roomType != std::round(p.roomType)) r.fail("roomType rounded to an integer");
         p.roomType = std::round(p.roomType);
         p.roomAmount = clampField(r, p.roomAmount, PresetBounds::kRoomAmountMin, PresetBounds::kRoomAmountMax, "roomAmount");
-        p.surroundType = clampField(r, p.surroundType, 0.0, 3.0, "surroundType");
+        p.surroundType = clampField(r, p.surroundType, 0.0, ChainParams::kSurroundAuto, "surroundType");
         if (p.surroundType != std::round(p.surroundType)) r.fail("surroundType rounded to an integer");
         p.surroundType = std::round(p.surroundType);
         p.centerWidth = clampField(r, p.centerWidth, PresetBounds::kUpmixSteerMin,

@@ -10,6 +10,7 @@
 #include "SincResampler.hpp"
 #include "dsp/ComparisonProcessor.hpp"
 #include "dsp/GainRamp.hpp"
+#include "dsp/TrackGain.hpp"
 
 namespace roomcut {
 
@@ -20,6 +21,7 @@ struct RenderMetrics {
     uint64_t shortfallFrames = 0;
     bool safeBypass = false;
     float bedExternalGain = 0.0f;   // 0..1, see DSPChain::externalBedGain
+    float latencyMs = 0.0f;         // see latencySeconds()
 };
 
 // The engine's complete sample path, independent of Mach, CoreAudio and disk.
@@ -41,6 +43,7 @@ public:
         scratchFrames_ = static_cast<uint32_t>(scratchFrames);
         scratch_.assign((size_t)scratchFrames_ * kChannels, 0.0f);
         dsp_.prepare(outputRate, kChannels, settings);
+        track_.prepare(outputRate);
         gain_.prepare(outputRate, gain_.current());
         fadeStep_ = 1.0f / (float)std::max(1.0, inputRate * 0.003);
         fadeGain_ = 1.0f;
@@ -53,16 +56,30 @@ public:
     void setParams(const ChainParams& params) { dsp_.setParams(params); }
     void setComparison(const ComparisonSettings& settings) { dsp_.setComparison(settings); }
     ComparisonMetrics comparisonMetrics() const { return dsp_.metrics(); }
-    void setBypass(bool bypass) { dsp_.setBypass(bypass); }
+    void setBypass(bool bypass) {
+        dsp_.setBypass(bypass);
+        track_.setBypass(bypass);
+    }
     void setSpatialSuspended(bool suspended) { dsp_.setSpatialSuspended(suspended); }
     // Head orientation from the listener's headphones; see DSPChain::setHeadPose.
     void setHeadPose(double yawDegrees, bool active) { dsp_.setHeadPose(yawDegrees, active); }
+    // How far apart the speakers stand; see DSPChain::setSpeakerAngle.
+    void setSpeakerAngle(double degrees) { dsp_.setSpeakerAngle(degrees); }
+    // See DSPChain::setLoudnessDepth.
+    void setLoudnessDepth(double db) { dsp_.setLoudnessDepth(db); }
+    // One loudness for every track, ahead of the EQ; see TrackGain.
+    void setTrackGain(const TrackGainSettings& settings) { track_.set(settings); }
+    TrackLevel trackLevel() const { return track_.level(); }
+    double trackGainDb() const { return track_.gainDb(); }
+    // See DSPChain::setLinearPhase.
+    void setLinearPhase(bool on) { dsp_.setLinearPhase(on); }
     // Listening tests: see SurroundStage::startProbe.
     void startChannelProbe(int channel, double seconds, double levelDb) { dsp_.startChannelProbe(channel, seconds, levelDb); }
     double ratio() const { return resampler_.ratio(); }
     double resamplerLatencySeconds() const { return resampler_.latencySeconds(); }
-    // What the engine adds on purpose, end to end: rate conversion plus the
-    // limiter's look-ahead. Ring occupancy and the device's own buffers are not
+    // What the engine adds on purpose, end to end: rate conversion, the
+    // limiter's look-ahead and, while in use, the speaker stage's window and the
+    // linear-phase filter. Ring occupancy and the device's own buffers are not
     // in here — they are not ours to report.
     double latencySeconds() const { return resampler_.latencySeconds() + dsp_.latencySeconds(); }
 
@@ -77,6 +94,7 @@ public:
             const uint32_t count = std::min(kBlockFrames, frames - at);
             float* block = output + (size_t)at * kChannels;
             resampler_.produce(block, count, &readInput, this, scratch_.data(), scratchFrames_);
+            track_.process(block, count);
             if (gain_.isUnity()) {
                 dsp_.processInterleaved(block, count);
             } else {
@@ -91,6 +109,7 @@ public:
         metrics_.limiterReductionDb = (float)dsp_.limiterGainReductionDb();
         metrics_.safeBypass = dsp_.safeBypassed();
         metrics_.bedExternalGain = static_cast<float>(dsp_.externalBedGain());
+        metrics_.latencyMs = static_cast<float>(latencySeconds() * 1000.0);
         return metrics_;
     }
 
@@ -131,6 +150,7 @@ private:
     }
 
     ComparisonProcessor dsp_;
+    TrackGain track_;
     SincResampler resampler_;
     GainRamp gain_;
     std::vector<float> scratch_;

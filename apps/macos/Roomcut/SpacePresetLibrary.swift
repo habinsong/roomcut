@@ -1,12 +1,5 @@
-// Whole-scene presets for the Space tab: one choice sets Surround, Room and
-// Stage together, with a separate list for each output — a speaker room and a
-// headphone virtualiser want different things from the same controls.
-//
-// A preset sets every value the tab has: Surround, Room and its amount, the
-// Fine Tune sliders (Space, Center, Damping, Crossfeed / Crosstalk 3D) and, on a
-// headphone layout, the upmix steering. Where the Fine Tune values are not one
-// of the Stage row's named settings, that row reads Custom. How each value was
-// measured is written above the tables below.
+// Presets for the Space tab, one list per output. Each sets Surround, Room, the
+// Fine Tune sliders and, with a layout, the upmix steering.
 
 // The Stage row's named settings, in engine units (Space -200...200, Center and
 // Damping 0...200, Crossfeed 0...100). Output-aware: crossfeed means opposite
@@ -65,7 +58,7 @@ public struct SpacePreset: Identifiable, Equatable, Sendable {
         let mode = Int(p.spatialMode.rounded())
         guard (mode == 1 || mode == 2) == headphone else { return false }
         let layout = Int(p.surroundType.rounded())
-        let actual: RoomcutViewModel.SurroundChoice = layout >= 3 ? .virtual71
+        let actual: RoomcutViewModel.SurroundChoice = layout >= 4 ? .auto : layout >= 3 ? .virtual71
             : layout >= 2 ? .virtual51 : (mode == 2 || mode == 3 ? .ambience : .off)
         guard actual == surround else { return false }
         let room = Int(p.roomType.rounded())
@@ -74,8 +67,7 @@ public struct SpacePreset: Identifiable, Equatable, Sendable {
         guard near(p.spatialWidth, width), near(p.centerFocus, centerFocus),
               near(p.roomReduce, roomReduce) else { return false }
         if crossfeedRendered, !near(p.crossfeed, crossfeed) { return false }
-        // Steering only exists on a headphone layout (see centerWidthApplies).
-        if layout >= 2, headphone {
+        if layout >= 2 {
             if !near(p.centerWidth, centerWidth) || !near(p.surroundDepth, surroundDepth) { return false }
         }
         return true
@@ -96,6 +88,11 @@ public enum SpacePresetLibrary {
         presets(headphone: headphone)[0]
     }
 
+    // The second: Auto.
+    public static func auto(headphone: Bool) -> SpacePreset {
+        presets(headphone: headphone)[1]
+    }
+
     private static func make(_ id: String, _ headphone: Bool, _ group: SpacePreset.Group,
                              _ names: (String, String, String, String),
                              surround: RoomcutViewModel.SurroundChoice = .off,
@@ -109,76 +106,67 @@ public enum SpacePresetLibrary {
                     centerWidth: centerWidth, surroundDepth: depth)
     }
 
-    // Every value was measured, not chosen by ear (2026-09-18). Recordings,
-    // loudest 8 s of each: Josh Woodward (pop, ballad, rock, acoustic; CC BY),
-    // Nine Inch Nails "Ghosts I" (CC BY-NC-SA), ProleteR (hip-hop; CC BY-NC-ND),
-    // Kevin MacLeod (electronic, jazz; CC BY), Musopen Chopin (CC0), the
-    // NativeDSD Shostakovich excerpt, Scott Buckley (orchestral; CC BY) and
-    // LibriVox readings (public domain) — measurement only, none of it ships.
-    // Each render went through the DSPChain with AUSpatialMixer attached.
-    //   - Music: interaural correlation (500 Hz-2 kHz octaves) made as close as
-    //     possible to that of the recording over a standard +-30 deg speaker pair
-    //     — on headphones at the ears directly, on speakers at the ears of a
-    //     listener with the speakers close at +-15 deg.
-    //   - Speech presets: dialogue-to-background ratio (300 Hz-4 kHz) as high as
-    //     possible; movie presets the same without losing width.
-    //   - What the Fine Tune values add may change level by at most 1 dB, raise
-    //     peaks by at most 1 dB, colour a 1/3 octave by at most 3 dB (2 dB on
-    //     speech) and, on speakers, cost the mono sum at most 1 dB. The scenes
-    //     searched for the genre presets also hold, against Reference: level
-    //     within 1.5 dB, colour within 4 dB, mono sum down at most 1 dB, and on a
-    //     master peaking at -1 dBFS at most 1 dB for the output limiter.
-    //   - On speakers the mono-sum limit stops Crosstalk 3D at 10 and the level
-    //     limit stops Space short of +20 on wide mixes; a value moves only when
-    //     it measurably helps.
+    // Measured 2026-12-24 (scripts/space-presets), 19 CC / PD recordings.
+    //   - Speakers: at the ears of a listener between speakers at +-22 deg,
+    //     masters at -1 dBFS. Music, Ambience, Wide Stage and Gaming: lowest
+    //     interaural correlation. Movies and rooms: that of the real layout.
+    //     Limits: level -2.5..+1.5 dB, C80 at least 13-20 dB by genre.
+    //   - Headphones: interaural correlation of the recording over a +-30 deg
+    //     speaker pair. Limits: level 1.5 dB, colour 4 dB, peak 1 dB at -7 dBFS.
+    //   - Speech: highest dialogue-to-background ratio (300 Hz-4 kHz).
+    //   - hp-electronic: same optimum as hp-ballad; crossfeed 10 costs 0.005.
+    //   - hp-voice, -podcast, -living, -ambience, -studio, -lounge, -concert:
+    //     measured 2026-09-18, their render is unchanged.
     static let speakers: [SpacePreset] = [
         make("sp-reference", false, .everyday, ("Reference", "リファレンス", "Référence", "Referenz")),
-        make("sp-voice", false, .everyday, ("Voice", "ボイス", "Voix", "Stimme"), width: -40, center: 20),
-        make("sp-podcast", false, .everyday, ("Podcast Booth", "ポッドキャストブース", "Cabine podcast", "Podcast-Kabine"), room: 1, amount: 100, width: -40, center: 20),
-        make("sp-meeting", false, .everyday, ("Meeting Room", "会議室", "Salle de réunion", "Besprechungsraum"), room: 2, amount: 50, width: -40, damping: 20),
-        make("sp-living", false, .everyday, ("Living Room", "リビングルーム", "Salon", "Wohnzimmer"), room: 2, amount: 50, cross: 10),
-        make("sp-pop", false, .music, ("Pop", "ポップ", "Pop", "Pop"), surround: .virtual51, room: 2, amount: 75, cross: 10),
-        make("sp-ballad", false, .music, ("Ballad", "バラード", "Ballade", "Ballade"), surround: .virtual51, room: 3, amount: 50, cross: 10),
-        make("sp-rock", false, .music, ("Rock", "ロック", "Rock", "Rock"), surround: .virtual51, room: 2, amount: 50),
-        make("sp-hiphop", false, .music, ("Hip-Hop", "ヒップホップ", "Hip-hop", "Hip-Hop"), room: 3, amount: 25),
-        make("sp-electronic", false, .music, ("Electronic", "エレクトロニック", "Électronique", "Elektronisch"), surround: .virtual51, room: 2, amount: 75),
-        make("sp-jazz", false, .music, ("Jazz", "ジャズ", "Jazz", "Jazz"), surround: .virtual51, room: 3, amount: 100, center: 10),
-        make("sp-classical", false, .music, ("Classical", "クラシック", "Classique", "Klassik"), surround: .virtual51, room: 3, amount: 25),
-        make("sp-acoustic", false, .music, ("Acoustic", "アコースティック", "Acoustique", "Akustisch"), surround: .virtual51, room: 3, amount: 25, cross: 10),
-        make("sp-studio", false, .music, ("Studio", "スタジオ", "Studio", "Studio"), room: 1, amount: 100, cross: 10),
-        make("sp-lounge", false, .music, ("Lounge", "ラウンジ", "Lounge", "Lounge"), room: 2, amount: 80, cross: 10),
-        make("sp-ambience", false, .music, ("Ambience", "アンビエンス", "Ambiance", "Ambiente"), surround: .ambience, cross: 10),
-        make("sp-chamber", false, .music, ("Chamber Hall", "室内楽ホール", "Salle de chambre", "Kammersaal"), room: 3, amount: 40, cross: 10),
-        make("sp-concert", false, .music, ("Concert Hall", "コンサートホール", "Salle de concert", "Konzertsaal"), room: 3, amount: 70, cross: 10),
-        make("sp-gaming", false, .cinema, ("Gaming", "ゲーム", "Jeu", "Gaming"), surround: .virtual51, room: 1, amount: 100, cross: 10),
-        make("sp-hometheater", false, .cinema, ("Home Theater", "ホームシアター", "Home cinéma", "Heimkino"), surround: .virtual51, room: 2, amount: 65),
-        make("sp-widestage", false, .cinema, ("Wide Stage", "ワイドステージ", "Scène large", "Breite Bühne"), surround: .virtual51, cross: 10),
-        make("sp-cinema", false, .cinema, ("Cinema", "シネマ", "Cinéma", "Kino"), surround: .virtual51, room: 3, amount: 40),
-        make("sp-tvshow", false, .cinema, ("TV Show", "テレビ番組", "Émission TV", "TV-Show"), surround: .ambience, width: -40, center: 20),
+        make("sp-auto", false, .everyday, ("Auto", "自動", "Auto", "Auto"), surround: .auto),
+        make("sp-voice", false, .everyday, ("Voice", "ボイス", "Voix", "Stimme"), width: -40, damping: 10),
+        make("sp-podcast", false, .everyday, ("Podcast Booth", "ポッドキャストブース", "Cabine podcast", "Podcast-Kabine"), room: 1, amount: 100, width: -40),
+        make("sp-meeting", false, .everyday, ("Meeting Room", "会議室", "Salle de réunion", "Besprechungsraum"), room: 2, amount: 50, width: -40),
+        make("sp-living", false, .everyday, ("Living Room", "リビングルーム", "Salon", "Wohnzimmer"), room: 2, amount: 50),
+        make("sp-pop", false, .music, ("Pop", "ポップ", "Pop", "Pop"), room: 2, amount: 100, width: 40, cross: 60),
+        make("sp-ballad", false, .music, ("Ballad", "バラード", "Ballade", "Ballade"), surround: .ambience, width: 80),
+        make("sp-rock", false, .music, ("Rock", "ロック", "Rock", "Rock"), surround: .virtual51, room: 1, amount: 25),
+        make("sp-hiphop", false, .music, ("Hip-Hop", "ヒップホップ", "Hip-hop", "Hip-Hop"), room: 2, amount: 100, width: 60),
+        make("sp-electronic", false, .music, ("Electronic", "エレクトロニック", "Électronique", "Elektronisch"), surround: .ambience, room: 2, amount: 100, width: 20, cross: 40),
+        make("sp-jazz", false, .music, ("Jazz", "ジャズ", "Jazz", "Jazz"), surround: .virtual71, room: 2, amount: 100, width: 40, centerWidth: 75),
+        make("sp-classical", false, .music, ("Classical", "クラシック", "Classique", "Klassik"), surround: .virtual51, room: 3, amount: 50, width: 20, cross: 80),
+        make("sp-acoustic", false, .music, ("Acoustic", "アコースティック", "Acoustique", "Akustisch"), room: 3, amount: 50, width: 40, cross: 50),
+        make("sp-studio", false, .music, ("Studio", "スタジオ", "Studio", "Studio"), room: 1, amount: 100),
+        make("sp-lounge", false, .music, ("Lounge", "ラウンジ", "Lounge", "Lounge"), room: 2, amount: 80),
+        make("sp-ambience", false, .music, ("Ambience", "アンビエンス", "Ambiance", "Ambiente"), surround: .ambience, width: 20, cross: 70),
+        make("sp-chamber", false, .music, ("Chamber Hall", "室内楽ホール", "Salle de chambre", "Kammersaal"), room: 3, amount: 40),
+        make("sp-concert", false, .music, ("Concert Hall", "コンサートホール", "Salle de concert", "Konzertsaal"), room: 3, amount: 70, center: 10),
+        make("sp-gaming", false, .cinema, ("Gaming", "ゲーム", "Jeu", "Gaming"), surround: .virtual71, room: 1, amount: 100, width: 20),
+        make("sp-hometheater", false, .cinema, ("Home Theater", "ホームシアター", "Home cinéma", "Heimkino"), surround: .virtual71, room: 2, amount: 65),
+        make("sp-widestage", false, .cinema, ("Wide Stage", "ワイドステージ", "Scène large", "Breite Bühne"), surround: .virtual51, width: 40, centerWidth: 50),
+        make("sp-cinema", false, .cinema, ("Cinema", "シネマ", "Cinéma", "Kino"), surround: .virtual71, room: 3, amount: 40),
+        make("sp-tvshow", false, .cinema, ("TV Show", "テレビ番組", "Émission TV", "TV-Show"), surround: .ambience, width: -40),
     ]
 
     static let headphones: [SpacePreset] = [
         make("hp-reference", true, .everyday, ("Reference", "リファレンス", "Référence", "Referenz")),
+        make("hp-auto", true, .everyday, ("Auto", "自動", "Auto", "Auto"), surround: .auto),
         make("hp-voice", true, .everyday, ("Voice", "ボイス", "Voix", "Stimme"), width: -40, center: 20),
         make("hp-podcast", true, .everyday, ("Podcast Booth", "ポッドキャストブース", "Cabine podcast", "Podcast-Kabine"), room: 1, amount: 50, width: -40, damping: 20),
         make("hp-living", true, .everyday, ("Living Room", "リビングルーム", "Salon", "Wohnzimmer"), room: 2, amount: 40, cross: 20),
         make("hp-ambience", true, .everyday, ("Ambience", "アンビエンス", "Ambiance", "Ambiente"), surround: .ambience, cross: 10),
-        make("hp-pop", true, .music, ("Pop", "ポップ", "Pop", "Pop"), surround: .virtual71, room: 1, amount: 25, depth: 100),
-        make("hp-ballad", true, .music, ("Ballad", "バラード", "Ballade", "Ballade"), surround: .virtual71, room: 1, amount: 25, centerWidth: 75, depth: 100),
-        make("hp-rock", true, .music, ("Rock", "ロック", "Rock", "Rock"), room: 3, amount: 25, center: 10, cross: 20),
+        make("hp-pop", true, .music, ("Pop", "ポップ", "Pop", "Pop"), room: 3, amount: 25, cross: 10),
+        make("hp-ballad", true, .music, ("Ballad", "バラード", "Ballade", "Ballade"), room: 2, amount: 25),
+        make("hp-rock", true, .music, ("Rock", "ロック", "Rock", "Rock"), room: 3, amount: 25, width: 20, damping: 20),
         make("hp-hiphop", true, .music, ("Hip-Hop", "ヒップホップ", "Hip-hop", "Hip-Hop"), room: 1, amount: 25),
-        make("hp-electronic", true, .music, ("Electronic", "エレクトロニック", "Électronique", "Elektronisch"), room: 2, amount: 50),
-        make("hp-jazz", true, .music, ("Jazz", "ジャズ", "Jazz", "Jazz"), surround: .virtual71, room: 1, amount: 25, centerWidth: 75, depth: 0),
-        make("hp-classical", true, .music, ("Classical", "クラシック", "Classique", "Klassik"), surround: .virtual71, width: 40, damping: 20, centerWidth: 0),
-        make("hp-acoustic", true, .music, ("Acoustic", "アコースティック", "Acoustique", "Akustisch"), surround: .ambience, room: 3, amount: 25),
+        make("hp-electronic", true, .music, ("Electronic", "エレクトロニック", "Électronique", "Elektronisch"), room: 2, amount: 25, cross: 10),
+        make("hp-jazz", true, .music, ("Jazz", "ジャズ", "Jazz", "Jazz"), surround: .ambience, center: 10, cross: 10),
+        make("hp-classical", true, .music, ("Classical", "クラシック", "Classique", "Klassik"), surround: .virtual51, room: 1, amount: 100, center: 30, centerWidth: 75),
+        make("hp-acoustic", true, .music, ("Acoustic", "アコースティック", "Acoustique", "Akustisch"), room: 3, amount: 25),
         make("hp-studio", true, .music, ("Studio", "スタジオ", "Studio", "Studio"), room: 1, amount: 80),
         make("hp-lounge", true, .music, ("Lounge", "ラウンジ", "Lounge", "Lounge"), room: 2, amount: 60, center: 10),
         make("hp-concert", true, .music, ("Concert Hall", "コンサートホール", "Salle de concert", "Konzertsaal"), room: 3, amount: 35, center: 10),
         make("hp-surroundmusic", true, .music, ("Surround Music", "サラウンドミュージック", "Musique surround", "Surround-Musik"), surround: .virtual51, center: 20, centerWidth: 75, depth: 0),
-        make("hp-orchestra", true, .music, ("Orchestra", "オーケストラ", "Orchestre", "Orchester"), surround: .virtual51, room: 3, amount: 50, center: 30, depth: 100),
-        make("hp-hometheater", true, .cinema, ("Home Theater", "ホームシアター", "Home cinéma", "Heimkino"), surround: .virtual51, room: 1, amount: 50, damping: 20, depth: 75),
-        make("hp-cinema71", true, .cinema, ("Cinema 7.1", "シネマ 7.1", "Cinéma 7.1", "Kino 7.1"), surround: .virtual71, damping: 20, depth: 100),
-        make("hp-living71", true, .cinema, ("Living Room 7.1", "リビングルーム 7.1", "Salon 7.1", "Wohnzimmer 7.1"), surround: .virtual71, room: 2, amount: 40, center: 10, centerWidth: 75, depth: 0),
+        make("hp-orchestra", true, .music, ("Orchestra", "オーケストラ", "Orchestre", "Orchester"), surround: .virtual51, room: 3, amount: 50, width: -20),
+        make("hp-hometheater", true, .cinema, ("Home Theater", "ホームシアター", "Home cinéma", "Heimkino"), surround: .virtual51, room: 1, amount: 50, width: -20),
+        make("hp-cinema71", true, .cinema, ("Cinema 7.1", "シネマ 7.1", "Cinéma 7.1", "Kino 7.1"), surround: .virtual71, width: -20, depth: 100),
+        make("hp-living71", true, .cinema, ("Living Room 7.1", "リビングルーム 7.1", "Salon 7.1", "Wohnzimmer 7.1"), surround: .virtual71, room: 2, amount: 40, centerWidth: 75),
         make("hp-gaming71", true, .cinema, ("Gaming 7.1", "ゲーム 7.1", "Jeu 7.1", "Gaming 7.1"), surround: .virtual71, room: 1, amount: 40, centerWidth: 75, depth: 25),
         make("hp-dialogue51", true, .cinema, ("Dialogue 5.1", "ダイアログ 5.1", "Dialogues 5.1", "Dialog 5.1"), surround: .virtual51, width: -40, center: 20, depth: 25),
     ]

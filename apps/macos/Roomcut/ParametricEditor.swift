@@ -4,7 +4,7 @@
 // N independent biquad bands (enable, type, frequency, gain, Q) that stack after
 // the 10-band graphic EQ in the engine. The curve at the top is the summed
 // magnitude response of the enabled bands (an honest |H| computed with the same
-// RBJ coefficients as the engine's Biquad), not a measured spectrum.
+// response as the engine's Biquad), not a measured spectrum.
 //
 // Design (per Apple HIG / Liquid Glass guidance): the curve is flat *content*;
 // Liquid Glass is reserved for the active band cards. Enabled bands rise to a
@@ -14,6 +14,7 @@
 // that was the source of the scroll jank and "heavy" feel.
 //
 import SwiftUI
+import CRoomcutClient
 import RoomcutCore
 import RoomcutPresentationCore
 
@@ -143,10 +144,10 @@ private struct ParametricCurve: View, Equatable {
 
             var path = Path()
             let n = 128
-            for i in 0...n {
-                let t = Double(i) / Double(n)
-                let f = fMin * pow(fMax / fMin, t)
-                let pt = CGPoint(x: t * size.width, y: yFor(totalMagnitudeDb(at: f), size.height))
+            let steps = (0...n).map { Double($0) / Double(n) }
+            let levels = totalMagnitudeDb(at: steps.map { fMin * pow(fMax / fMin, $0) })
+            for (i, t) in steps.enumerated() {
+                let pt = CGPoint(x: t * size.width, y: yFor(levels[i], size.height))
                 if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
             }
             ctx.stroke(path, with: .color(accent.opacity(0.92)),
@@ -171,12 +172,8 @@ private struct ParametricCurve: View, Equatable {
         return h * (1 - CGFloat(max(0, min(1, n))))
     }
 
-    private func totalMagnitudeDb(at f: Double) -> Double {
-        var sum = 0.0
-        for b in bands where b.enabled {
-            sum += BiquadResponse.magnitudeDb(band: b, freqHz: f, fs: sampleRate)
-        }
-        return sum
+    private func totalMagnitudeDb(at frequencies: [Double]) -> [Double] {
+        BiquadResponse.magnitudeDb(bands: bands.filter(\.enabled), frequencies: frequencies, fs: sampleRate)
     }
 }
 
@@ -417,51 +414,16 @@ private struct BandCardSurface: ViewModifier {
     }
 }
 
-// Swift port of the engine's RBJ Biquad magnitude (core/dsp/Biquad.hpp) so the
-// editor curve matches what the engine actually applies. For display only.
+// The engine's own filter response (Biquad), for the curves.
 enum BiquadResponse {
-    static func magnitudeDb(band: ParametricBand, freqHz: Double, fs: Double) -> Double {
-        // A bell/shelf at 0 dB is a pass-through (matches ParametricEQ::rebuildBand).
-        if band.kind.usesGain && band.gainDb == 0 { return 0 }
-        var w0 = 2.0 * .pi * (band.freqHz / fs)
-        if w0 >= .pi { w0 = .pi * 0.999 }
-        let cosw0 = cos(w0), sinw0 = sin(w0)
-        let q = max(band.q, 1e-4)
-        let alpha = sinw0 / (2.0 * q)
-        let A = pow(10.0, band.gainDb / 40.0)
-        var b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0
-        switch band.kind {
-        case .bell:
-            b0 = 1 + alpha * A; b1 = -2 * cosw0; b2 = 1 - alpha * A
-            a0 = 1 + alpha / A; a1 = -2 * cosw0; a2 = 1 - alpha / A
-        case .lowShelf:
-            let s = sqrt(A), ta = 2 * s * alpha
-            b0 = A * ((A + 1) - (A - 1) * cosw0 + ta); b1 = 2 * A * ((A - 1) - (A + 1) * cosw0)
-            b2 = A * ((A + 1) - (A - 1) * cosw0 - ta); a0 = (A + 1) + (A - 1) * cosw0 + ta
-            a1 = -2 * ((A - 1) + (A + 1) * cosw0); a2 = (A + 1) + (A - 1) * cosw0 - ta
-        case .highShelf:
-            let s = sqrt(A), ta = 2 * s * alpha
-            b0 = A * ((A + 1) + (A - 1) * cosw0 + ta); b1 = -2 * A * ((A - 1) + (A + 1) * cosw0)
-            b2 = A * ((A + 1) + (A - 1) * cosw0 - ta); a0 = (A + 1) - (A - 1) * cosw0 + ta
-            a1 = 2 * ((A - 1) - (A + 1) * cosw0); a2 = (A + 1) - (A - 1) * cosw0 - ta
-        case .highPass:
-            b0 = (1 + cosw0) / 2; b1 = -(1 + cosw0); b2 = (1 + cosw0) / 2
-            a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha
-        case .lowPass:
-            b0 = (1 - cosw0) / 2; b1 = 1 - cosw0; b2 = (1 - cosw0) / 2
-            a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha
-        case .notch:
-            b0 = 1; b1 = -2 * cosw0; b2 = 1
-            a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha
+    static func magnitudeDb(bands: [ParametricBand], frequencies: [Double], fs: Double) -> [Double] {
+        var sum = [Double](repeating: 0, count: frequencies.count), one = sum
+        for band in bands {
+            var native = RoomcutClientParamBand(enabled: 1, type: UInt32(band.type), freqHz: band.freqHz,
+                                                gainDb: band.gainDb, q: band.q)
+            guard roomcutClientFilterResponse(&native, fs, frequencies, &one, Int32(frequencies.count)) == 0 else { continue }
+            for i in sum.indices { sum[i] += one[i] }
         }
-        let nb0 = b0 / a0, nb1 = b1 / a0, nb2 = b2 / a0, na1 = a1 / a0, na2 = a2 / a0
-        let w = 2.0 * .pi * (freqHz / fs)
-        let cw = cos(w), sw = sin(w), cw2 = cos(2 * w), sw2 = sin(2 * w)
-        let numRe = nb0 + nb1 * cw + nb2 * cw2, numIm = -(nb1 * sw + nb2 * sw2)
-        let denRe = 1 + na1 * cw + na2 * cw2, denIm = -(na1 * sw + na2 * sw2)
-        let num = sqrt(numRe * numRe + numIm * numIm)
-        let den = sqrt(denRe * denRe + denIm * denIm)
-        let m = den > 0 ? num / den : 0
-        return 20.0 * log10(max(m, 1e-6))
+        return sum
     }
 }

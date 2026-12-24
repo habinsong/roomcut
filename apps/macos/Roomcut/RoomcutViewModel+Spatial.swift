@@ -148,9 +148,7 @@ extension RoomcutViewModel {
 
     public func setSpatialOutput(headphone: Bool) {
         setSpatialMode(Self.encodeSpatialMode(headphone: headphone, surround: spatialSurroundOn))
-        // 7.1 only exists on headphones. Carrying it to speakers would leave the
-        // control showing a layout that is not in its own list.
-        if !headphone, surroundType >= 3 { setSurroundChoice(.virtual51) }
+        if !surroundChoices.contains(surroundChoice) { setSurroundChoice(.virtual51) }
     }
     public func setSpatialSurround(_ on: Bool) {
         setSpatialMode(Self.encodeSpatialMode(headphone: spatialOutputIsHeadphone, surround: on))
@@ -170,10 +168,6 @@ extension RoomcutViewModel {
     // profile from the current Speaker/Headphone setting.
     public var virtualRoomAvailable: Bool { spatialAvailable && status.supportsVirtualRoom }
 
-    // The upmix runs on both outputs, differently: virtual loudspeakers on
-    // headphones, a folded and widened pair on speakers. Two boxes in front of
-    // you cannot put a source behind you, so the speaker side widens rather than
-    // pretending — and it stays mono-compatible while doing it.
     public var upmixAvailable: Bool { spatialAvailable && status.supportsUpmix }
 
     // Surround is ONE control to the listener and TWO fields on the wire: the
@@ -182,34 +176,32 @@ extension RoomcutViewModel {
     // step with the engine — a tap could leave both set, or neither. This is the
     // only way the app changes either of them, and it writes both at once.
     public enum SurroundChoice: Int, CaseIterable, Sendable {
-        case off = 0, ambience = 1, virtual51 = 2, virtual71 = 3
+        // Speakers: virtual51 is Wide, virtual71 is 3D.
+        case off = 0, ambience = 1, virtual51 = 2, virtual71 = 3, auto = 4
+
+        var layout: Double { self == .ambience ? 0 : Double(rawValue) }
     }
 
     public var surroundChoice: SurroundChoice {
+        if surroundType >= 4 { return .auto }
         if surroundType >= 3 { return .virtual71 }
         if surroundType >= 2 { return .virtual51 }
         return spatialSurroundOn ? .ambience : .off
     }
 
-    // Speakers have no back, so 5.1 and 7.1 render identically there; offering
-    // both would be a choice that changes nothing.
+    public var speakerStageAvailable: Bool { upmixAvailable && status.supportsSpeakerStage }
+
     public var surroundChoices: [SurroundChoice] {
         guard upmixAvailable else { return [.off, .ambience] }
+        if status.supportsSpeakerStage { return [.off, .auto, .ambience, .virtual51, .virtual71] }
         return spatialOutputIsHeadphone ? [.off, .ambience, .virtual51, .virtual71]
                                         : [.off, .ambience, .virtual51]
     }
 
     public func setSurroundChoice(_ choice: SurroundChoice) {
         guard ensureSpatialAvailable() else { return }
-        let layout: Double
-        let ambience: Bool
-        switch choice {
-        case .off:       layout = 0; ambience = false
-        case .ambience:  layout = 0; ambience = true
-        case .virtual51: layout = 2; ambience = false
-        case .virtual71: layout = spatialOutputIsHeadphone ? 3 : 2; ambience = false
-        }
-        let mode = Self.encodeSpatialMode(headphone: spatialOutputIsHeadphone, surround: ambience)
+        let layout = offered(choice).layout
+        let mode = Self.encodeSpatialMode(headphone: spatialOutputIsHeadphone, surround: choice == .ambience)
         editor.update {
             $0.parameters.surroundType = layout
             $0.parameters.spatialMode = mode
@@ -218,31 +210,52 @@ extension RoomcutViewModel {
         schedulePushParams(preservingPresetSelection: true)
     }
 
-    // Centre width decides how much of the centre image becomes a DISCRETE
-    // centre channel. Two speakers in front of you have no such channel — the
-    // centre is a phantom either way — so on speakers the control is folded
-    // straight back where it came from and measurably does nothing at all
-    // (identical output at 0 and at 100). Do not show a dead control.
-    public var centerWidthApplies: Bool { spatialOutputIsHeadphone }
+    // The nearest choice this engine has on this output.
+    func offered(_ choice: SurroundChoice) -> SurroundChoice {
+        let choices = surroundChoices
+        if choices.contains(choice) { return choice }
+        return choices.contains(.virtual51) ? .virtual51 : .off
+    }
 
-    // The same holds for Surround Depth since speakers stopped going through the
-    // upmix (they widen the stereo pair itself): rendered through the chain on
-    // six programmes, speaker Wide at depth 20, 50 and 85 measured identical in
-    // level, colour and reverb (2026-09-17). Not offered where it does nothing.
-    public var surroundDepthApplies: Bool { spatialOutputIsHeadphone }
+    // An engine without the speaker stage ignores both on speakers.
+    public var centerWidthApplies: Bool { spatialOutputIsHeadphone || speakerStageAvailable }
+    public var surroundDepthApplies: Bool { spatialOutputIsHeadphone || speakerStageAvailable }
 
     // Crossfeed builds a fixed virtual stage. While head tracking or the upmix
     // is rendering one with real angles, the engine zeroes it — so the slider
     // would move and nothing would happen. Hide it instead of lying.
     public var crossfeedActive: Bool {
-        guard spatialOutputIsHeadphone else { return true }   // speakers: XTC, unrelated
+        guard spatialOutputIsHeadphone else { return surroundType < 3 }   // 3D and Auto are at full
         return !(headTrackingOn || surroundType >= 2)
     }
 
     // Kept for presets and tests that set the layout directly.
     public func setSurroundType(_ type: Double) {
         let t = type.rounded()
-        setSurroundChoice(t >= 3 ? .virtual71 : (t >= 2 ? .virtual51 : .off))
+        setSurroundChoice(t >= 4 ? .auto : t >= 3 ? .virtual71 : (t >= 2 ? .virtual51 : .off))
+    }
+
+    // MARK: Following the output device
+
+    // Speaker or Headphone comes with the device: as last picked for it, else as
+    // the device reports itself. Settings from before this existed stay with the
+    // device they are found on.
+    func followOutput(uid: String, kind: OutputKind) {
+        guard spatialAvailable, editor.hasBaseline, !isEditingParams, !uid.isEmpty, uid != followedOutputUID else { return }
+        followedOutputUID = uid
+        if !preferences.remembersOutputs, spatialOutputIsHeadphone || !spaceIsUntouched {
+            preferences.setOutputIsHeadphone(spatialOutputIsHeadphone, uid: uid)
+            return
+        }
+        let wanted = preferences.outputIsHeadphone(uid: uid) ?? (kind == .unknown ? nil : kind == .headphone)
+        guard let wanted, wanted != spatialOutputIsHeadphone else { return }
+        switchSpatialOutput(headphone: wanted)
+    }
+
+    // Speaker / Headphone picked by hand.
+    public func rememberOutput(headphone: Bool) {
+        guard !status.outputDeviceUID.isEmpty else { return }
+        preferences.setOutputIsHeadphone(headphone, uid: status.outputDeviceUID)
     }
 
     public func setCenterWidth(_ value: Double) {

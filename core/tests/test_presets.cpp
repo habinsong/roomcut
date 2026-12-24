@@ -123,7 +123,7 @@ static void test_virtual_room_is_a_finite_enum() {
         const auto clamped = PresetValidator::clamp(params);
         CHECK(clamped.roomAmount >= 0.0 && clamped.roomAmount <= 100.0, "room amount is clamped to 0..100");
     }
-    for (double type : {std::nan(""), -1.0, 4.0, 2.5, 1e100}) {
+    for (double type : {std::nan(""), -1.0, 5.0, 2.5, 1e100}) {
         auto params = ChainParams::flat();
         params.surroundType = type;
         CHECK(!PresetValidator::validate(params).ok, "invalid upmix layouts are rejected");
@@ -131,7 +131,7 @@ static void test_virtual_room_is_a_finite_enum() {
         CHECK(PresetValidator::validate(clamped).ok, "upmix-layout clamp produces a valid enum");
         CHECK(clamped.surroundType == std::round(clamped.surroundType),
               "upmix layouts are integral before DSP conversion");
-        CHECK(clamped.surroundType >= 0.0 && clamped.surroundType <= 3.0,
+        CHECK(clamped.surroundType >= 0.0 && clamped.surroundType <= ChainParams::kSurroundAuto,
               "upmix layouts stay inside the table");
     }
     for (double value : {std::nan(""), -30.0, 140.0}) {

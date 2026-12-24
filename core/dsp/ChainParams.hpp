@@ -27,14 +27,15 @@ struct ChainParams {
     double outputGainDb = 0.0;                            // preset.chain.outputGainDb
     double spatialWidth = 0.0;
     double centerFocus = 0.0;
-    double crossfeed = 0.0;
+    double crossfeed = 0.0;                               // headphones: crossfeed; speakers: Crosstalk 3D (see SpeakerStage)
     double roomReduce = 0.0;
-    double spatialMode = 0.0;                             // 0 = speaker (XTC), 1 = headphone (crossfeed)
+    double spatialMode = 0.0;                             // 0 = speaker, 1 = headphone, 2 / 3 = the same with Ambience
     double highpassHz = 0.0;                              // 0 = off (Dialogue HPF)
     double compAmount = 0.0;                              // 0..100, 0 = off (light comp)
     double roomType = 0.0;                                // virtual room: 0 = off, 1 = Studio, 2 = Living, 3 = Hall
     double roomAmount = 50.0;                             // 0..100, 50 = the room's reference level
-    double surroundType = 0.0;       // upmix: 0 = off, 2 = virtual 5.1, 3 = virtual 7.1
+    double surroundType = 0.0;       // 0 = off; headphones: 2 = virtual 5.1, 3 = virtual 7.1; speakers: 2 = Wide, 3 = 3D; 4 = Auto on both
+    static constexpr int kSurroundAuto = 4;
     // Upmix steering, 0..100 (see Upmixer). Width at 100 extracts the whole
     // centre image. Depth defaults to the balance point rather than the maximum:
     // measured on ordinary programme, 50 already takes the ears from 0.57

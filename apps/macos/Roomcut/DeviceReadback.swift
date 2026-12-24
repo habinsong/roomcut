@@ -5,11 +5,12 @@ public struct DeviceControlReadback {
     public let formatOptions: [DeviceFormatOption]
     public let volume: Double?
     public let balance: Double?
+    public let outputKind: OutputKind
 
     public init(audioFormat: AudioFormatInfo? = nil, formatOptions: [DeviceFormatOption] = [],
-                volume: Double? = nil, balance: Double? = nil) {
+                volume: Double? = nil, balance: Double? = nil, outputKind: OutputKind = .unknown) {
         self.audioFormat = audioFormat; self.formatOptions = formatOptions
-        self.volume = volume; self.balance = balance
+        self.volume = volume; self.balance = balance; self.outputKind = outputKind
     }
 }
 
@@ -32,7 +33,8 @@ public struct DeviceReadback {
             values = DeviceControlReadback(
                 audioFormat: uid.isEmpty ? nil : client.audioFormat(for: uid),
                 formatOptions: uid.isEmpty ? [] : client.deviceFormatOptions(for: uid),
-                volume: client.volumeGet(), balance: client.balanceGet())
+                volume: client.volumeGet(), balance: client.balanceGet(),
+                outputKind: uid.isEmpty ? .unknown : client.outputKind(for: uid))
         } else { values = nil }
         return Self(roomcutIsDefault: isDefault, devices: outputs, controls: values)
     }

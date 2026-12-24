@@ -47,3 +47,6 @@ public struct DeviceFormatOption: Equatable, Hashable, Sendable {
         self.bitDepth = bitDepth
     }
 }
+
+// What a device says it is (roomcutClientOutputKind).
+public enum OutputKind: Int, Sendable { case unknown = 0, speaker = 1, headphone = 2 }

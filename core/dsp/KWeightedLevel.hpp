@@ -38,10 +38,16 @@ public:
     }
 
     bool processFrame(const float* samples) {
-        for (std::size_t c = 0; c < channels_; ++c) {
-            const float x = std::isfinite(samples[c]) ? samples[c] : 0;
-            const double y = highpass_.processSample(shelf_.processSample(x, c), c);
-            sum_ += y * y;
+        if (channels_ == 2) {
+            double x[2] = {std::isfinite(samples[0]) ? samples[0] : 0.0, std::isfinite(samples[1]) ? samples[1] : 0.0};
+            shelf_.runPair(x);
+            highpass_.runPair(x);
+            sum_ += x[0] * x[0] + x[1] * x[1];
+        } else {
+            for (std::size_t c = 0; c < channels_; ++c) {
+                const double y = highpass_.run(shelf_.run(std::isfinite(samples[c]) ? samples[c] : 0.0, c), c);
+                sum_ += y * y;
+            }
         }
         if (++frames_ < blockFrames_) return false;
         blocks_[index_] = sum_;

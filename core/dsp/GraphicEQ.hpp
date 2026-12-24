@@ -65,11 +65,12 @@ public:
     // and saves a biquad per flat band per sample — the common case is a mostly
     // flat curve, so most bands are skipped.
     inline float processSample(float x, std::size_t channel) {
-        float y = x;
-        for (std::size_t b = 0; b < kNumBands; ++b) {
-            if (active_[b]) y = bands_[b].processSample(y, channel);
-        }
-        return y;
+        double y = x;
+        for (std::size_t i = 0; i < activeCount_; ++i) y = bands_[active_[i]].run(y, channel);
+        return static_cast<float>(y);
+    }
+    inline void processPair(double (&x)[2]) {
+        for (std::size_t i = 0; i < activeCount_; ++i) bands_[active_[i]].runPair(x);
     }
 
     // Process an interleaved stereo (or N-channel) buffer in place.
@@ -97,17 +98,19 @@ private:
         if (gains_[b] == 0.0) {
             bands_[b].setIdentity(); // flat band is a true pass-through
             bands_[b].reset();       // skipped bands must not retain old audio
-            active_[b] = false;      // …and skipped entirely on the audio path
         } else {
             bands_[b].set(BiquadType::Bell, fs_, kCenters[b], gains_[b], kBandQ);
-            active_[b] = true;
         }
+        activeCount_ = 0;
+        for (std::size_t i = 0; i < kNumBands; ++i)
+            if (gains_[i] != 0.0) active_[activeCount_++] = static_cast<unsigned char>(i);
     }
 
     double fs_ = 48000.0;
     std::array<double, kNumBands> gains_{};
     std::array<Biquad, kNumBands> bands_{};
-    std::array<bool, kNumBands> active_{};
+    std::array<unsigned char, kNumBands> active_{};   // the bands that are not flat
+    std::size_t activeCount_ = 0;
 };
 
 } // namespace roomcut

@@ -36,6 +36,33 @@ static void readbackResults() {
     CHECK(totalWrites == 0, "metadata and default readback never write devices");
 }
 
+static void outputKindResults() {
+    reset();
+    CHECK(roomcutClientOutputKind("test-real") == 0, "a device that says nothing is unknown");
+    CHECK(roomcutClientOutputKind("missing") == 0, "and so is a missing one");
+    const struct { UInt32 source, terminal; int kind; } cases[] = {
+        {'hdpn', 'spkr', 2}, {'ispk', 'hdph', 1}, {'espk', 0, 1}, {'line', 'hdph', 2}, {0, 'hdph', 2},
+        {0, 'spkr', 1}, {0, 0x0302, 2}, {0, 0x0301, 1}, {0, 'hdmi', 1}, {0, 'dprt', 1}, {0, 'line', 0}, {'line', 0, 0},
+    };
+    for (const auto& c : cases) {
+        dataSource = c.source; terminalType = c.terminal;
+        CHECK(roomcutClientOutputKind("test-real") == c.kind, "the data source decides, then the terminal type");
+    }
+    CHECK(totalWrites == 0, "asking writes nothing");
+}
+
+static void filterResponseResults() {
+    const double frequencies[] = {100.0, 1000.0, 15000.0};
+    double db[3] = {9, 9, 9};
+    RoomcutClientParamBand bell{1, 0, 1000.0, 6.0, 1.0};
+    CHECK(roomcutClientFilterResponse(&bell, 48000.0, frequencies, db, 3) == 0 && std::fabs(db[1] - 6.0) < 0.01
+          && std::fabs(db[0]) < 0.3 && std::fabs(db[2]) < 0.3, "a bell reads its gain at its own frequency");
+    bell.gainDb = 0;
+    CHECK(roomcutClientFilterResponse(&bell, 48000.0, frequencies, db, 3) == 0 && db[0] == 0 && db[1] == 0 && db[2] == 0, "0 dB is flat");
+    CHECK(roomcutClientFilterResponse(nullptr, 48000.0, frequencies, db, 3) == -1
+          && roomcutClientFilterResponse(&bell, 0.0, frequencies, db, 3) == -1, "bad arguments are refused");
+}
+
 static void defaultOutputResults() {
     reset();
     CHECK(roomcutClientMakeDefaultOutput() == 0 && defaultOutput == virtualID, "select virtual output");
@@ -165,6 +192,8 @@ void appVolumeResults() {
 int main() {
     Service service;
     readbackResults();
+    outputKindResults();
+    filterResponseResults();
     defaultOutputResults();
     formatResults();
     balanceResults();

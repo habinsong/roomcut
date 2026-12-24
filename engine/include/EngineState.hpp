@@ -15,9 +15,21 @@ struct PersistentState {
     std::string preferredOutputUID;
     bool keepRoomcutDefault = false;
     double volumeBoost = 1.0;
+    double speakerAngle = 0.0;   // degrees; 0 = never set
+    bool loudness = false;
+    double loudnessReference = 1.0;   // volume scalar
+    bool linearPhase = false;
+    bool trackGain = false;
+    double trackGainTarget = -16.0;   // LUFS
 };
 
 double clampVolumeBoost(double boost);
+// Into the range SpeakerStage covers; anything unusable becomes its default.
+double clampSpeakerAngle(double degrees);
+double clampLoudnessReference(double scalar);
+double clampTrackGainTarget(double lufs);
+// dB the volume (as attenuation from full) stands below the reference; 0 when off.
+double loudnessDepthDb(bool on, double referenceScalar, double attenuationDb);
 std::string serializeParamsLine(const ChainParams& params);
 bool parseParamsLine(const std::string& line, ChainParams* params);
 std::string serializeParametricLine(const ChainParams& params);

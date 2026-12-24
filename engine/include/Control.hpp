@@ -46,6 +46,17 @@ kern_return_t controlSetKeepDefault(mach_port_t servicePort, bool on,
 kern_return_t controlSetVolumeBoost(mach_port_t servicePort, double boost,
                                     uint32_t timeoutMs, uint32_t* outStatus);
 
+// How far apart the speakers stand, in degrees as the listener sees them.
+kern_return_t controlSetSpeakerAngle(mach_port_t servicePort, double degrees,
+                                     uint32_t timeoutMs, uint32_t* outStatus);
+kern_return_t controlSetLoudness(mach_port_t servicePort, bool on, double reference,
+                                 uint32_t timeoutMs, uint32_t* outStatus);
+kern_return_t controlSetLinearPhase(mach_port_t servicePort, bool on,
+                                    uint32_t timeoutMs, uint32_t* outStatus);
+// Fill everything but the header and msgType.
+kern_return_t controlSetTrackGain(mach_port_t servicePort, RoomcutSetTrackGainRequest request,
+                                  uint32_t timeoutMs, RoomcutTrackGainReply* outReply);
+
 // Apply a custom DSP parameter set (live EQ). Plain scalar args keep this
 // header free of the core/dsp ChainParams dependency; `eqGainsDb` must point at
 // ROOMCUT_EQ_BANDS gains, `parametric` at ROOMCUT_PARAM_BANDS bands (or null for
@@ -102,6 +113,9 @@ kern_return_t controlGetComparison(mach_port_t servicePort, uint32_t timeoutMs,
 // Acknowledge a SET_* request (echoes msgType, carries status).
 kern_return_t controlReplyAck(const mach_msg_header_t& requestHeader,
                               uint32_t msgType, uint32_t status);
+
+// Header and msgType are set here.
+kern_return_t controlReplyTrackGain(const RoomcutSetTrackGainRequest& request, RoomcutTrackGainReply reply);
 
 // Answer a STATE request. `reply` must be fully filled by the caller except
 // for the Mach header, which this sets up from the request.

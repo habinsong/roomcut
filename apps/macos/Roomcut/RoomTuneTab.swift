@@ -266,15 +266,12 @@ struct RoomTuneTab: View {
     }
 
     // Before (measured room response) vs After (with the correction applied), using
-    // the same RBJ biquad magnitude the engine applies (BiquadResponse). Display-only.
+    // the engine's own filter response (BiquadResponse).
     private func beforeAfterChart(_ result: RoomTuneResult) -> some View {
         let resp = result.response
         let fs = model.audioFormat?.sampleRate ?? 48000
-        let after = resp.map { item in
-            item.db + result.bands.reduce(0.0) {
-                $0 + BiquadResponse.magnitudeDb(band: $1, freqHz: item.freq, fs: fs)
-            }
-        }
+        let correction = BiquadResponse.magnitudeDb(bands: result.bands, frequencies: resp.map(\.freq), fs: fs)
+        let after = zip(resp, correction).map { $0.db + $1 }
         let allDb = resp.map { $0.db } + after
         let lo = (allDb.min() ?? -60) - 1, hi = (allDb.max() ?? 0) + 1
         let fLo = resp.first?.freq ?? 50, fHi = resp.last?.freq ?? 8000

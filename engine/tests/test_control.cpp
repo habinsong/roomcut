@@ -72,7 +72,7 @@ void* serverThread(void* arg) {
     pthread_mutex_unlock(&shared->mtx);
 
     roomcut::EngineSoundState sound(roomcut::ChainParams::flat(), "flat");
-    for (int i = 0; i < 9; ++i) {
+    for (int i = 0; i < 13; ++i) {
         RoomcutControlMsgBuffer buf;
         std::memset(&buf, 0, sizeof(buf));
         kern_return_t kr = mach_msg(&buf.raw.header, MACH_RCV_MSG, 0, sizeof(buf),
@@ -144,6 +144,37 @@ void* serverThread(void* arg) {
                 CHECK(std::fabs(buf.setVolumeBoost.boost - 1.5) < 0.001, "server received volume boost");
                 kr = roomcut::controlReplyAck(buf.setVolumeBoost.header, ROOMCUT_MSG_SET_VOLUME_BOOST, 0);
                 CHECK(kr == KERN_SUCCESS, "server replied volume boost");
+                break;
+            }
+            case ROOMCUT_MSG_SET_SPEAKER_ANGLE: {
+                CHECK(std::fabs(buf.setSpeakerAngle.degrees - 30.5) < 0.001, "server received the speaker angle");
+                CHECK(roomcut::controlReplyAck(buf.setSpeakerAngle.header, ROOMCUT_MSG_SET_SPEAKER_ANGLE, 0) == KERN_SUCCESS,
+                      "server replied speaker angle");
+                break;
+            }
+            case ROOMCUT_MSG_SET_LINEAR_PHASE: {
+                CHECK(buf.setLinearPhase.on == 1, "server received the linear phase switch");
+                CHECK(roomcut::controlReplyAck(buf.setLinearPhase.header, ROOMCUT_MSG_SET_LINEAR_PHASE, 0) == KERN_SUCCESS,
+                      "server replied linear phase");
+                break;
+            }
+            case ROOMCUT_MSG_SET_TRACK_GAIN: {
+                const auto& gain = buf.setTrackGain;
+                CHECK(gain.on == 1 && gain.target == -18.0 && gain.track == 0x1234567890abcdefull && gain.expected == -9.5
+                      && gain.expectedPeakDb == -0.5 && gain.album == 77 && gain.basis == 2, "server received the track");
+                RoomcutTrackGainReply reply{};
+                reply.track = 42;
+                reply.album = 43;
+                reply.loudness = -11.25;
+                reply.peakDb = -0.1;
+                reply.seconds = 180.0;
+                CHECK(roomcut::controlReplyTrackGain(gain, reply) == KERN_SUCCESS, "server replied the last track's level");
+                break;
+            }
+            case ROOMCUT_MSG_SET_LOUDNESS: {
+                CHECK(buf.setLoudness.on == 1 && std::fabs(buf.setLoudness.reference - 0.45) < 0.001, "server received the loudness setting");
+                CHECK(roomcut::controlReplyAck(buf.setLoudness.header, ROOMCUT_MSG_SET_LOUDNESS, 0) == KERN_SUCCESS,
+                      "server replied loudness");
                 break;
             }
             case ROOMCUT_MSG_SET_COMPARISON: {
@@ -244,6 +275,23 @@ int main() {
     kr = roomcut::controlSetVolumeBoost(service, 1.5, 2000, &status);
     CHECK(kr == KERN_SUCCESS, "client set volume boost");
     CHECK(status == 0, "set volume boost status");
+    status = 1;
+    CHECK(roomcut::controlSetLoudness(service, true, 0.45, 2000, &status) == KERN_SUCCESS && status == 0, "client set loudness");
+    status = 1;
+    CHECK(roomcut::controlSetLinearPhase(service, true, 2000, &status) == KERN_SUCCESS && status == 0, "client set linear phase");
+    RoomcutSetTrackGainRequest track{};
+    track.on = 1;
+    track.target = -18.0;
+    track.track = 0x1234567890abcdefull;
+    track.expected = -9.5;
+    track.expectedPeakDb = -0.5;
+    track.album = 77;
+    track.basis = 2;
+    RoomcutTrackGainReply level{};
+    CHECK(roomcut::controlSetTrackGain(service, track, 2000, &level) == KERN_SUCCESS && level.track == 42 && level.album == 43
+          && level.loudness == -11.25 && level.peakDb == -0.1 && level.seconds == 180.0, "client set the track and got the last one's level");
+    status = 1;
+    CHECK(roomcut::controlSetSpeakerAngle(service, 30.5, 2000, &status) == KERN_SUCCESS && status == 0, "client set speaker angle");
 
     RoomcutGetParamsReply params;
     std::memset(&params, 0, sizeof(params));

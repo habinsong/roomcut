@@ -51,6 +51,19 @@ public:
     }
 
     void processFrame(float* frame) {
+        if (channels_ == 2) {
+            double x[2] = {frame[0] * preampLin_, frame[1] * preampLin_};
+            if (hpfActive_) hpf_.runPair(x);
+            eq_.processPair(x);
+            peq_.processPair(x);
+            frame[0] = static_cast<float>(x[0]);
+            frame[1] = static_cast<float>(x[1]);
+            spatial_.processFrame(frame, 2);
+            comp_.processFrame(frame);
+            frame[0] = static_cast<float>(frame[0] * outGainLin_);
+            frame[1] = static_cast<float>(frame[1] * outGainLin_);
+            return;
+        }
         for (std::size_t c = 0; c < channels_; ++c) {
             float sample = static_cast<float>(frame[c] * preampLin_);
             if (hpfActive_) sample = hpf_.processSample(sample, c);

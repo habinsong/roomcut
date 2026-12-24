@@ -45,6 +45,10 @@ enum {
 #define ROOMCUT_CLIENT_CAP_UPMIX          0x00000200u
 #define ROOMCUT_CLIENT_CAP_BED_RENDERER   0x00000400u
 #define ROOMCUT_CLIENT_CAP_SUSPEND_SPATIAL 0x00000800u
+#define ROOMCUT_CLIENT_CAP_SPEAKER_STAGE  0x00001000u
+#define ROOMCUT_CLIENT_CAP_LOUDNESS       0x00002000u
+#define ROOMCUT_CLIENT_CAP_LINEAR_PHASE   0x00004000u
+#define ROOMCUT_CLIENT_CAP_TRACK_GAIN     0x00008000u
 #define ROOMCUT_CLIENT_ANALYSIS_SPECTRUM_BINS 24
 
 /* One parametric-EQ band (mirrors RoomcutParamBand on the wire). `type` indexes
@@ -92,6 +96,15 @@ typedef struct {
     uint32_t unusableOutputCount;
     char     unusableOutputUIDs[ROOMCUT_CLIENT_UNUSABLE_OUTPUTS_MAX][ROOMCUT_CLIENT_DEVICE_UID_MAX];
     char     checkingOutputUID[ROOMCUT_CLIENT_DEVICE_UID_MAX];
+    double   speakerAngle;         /* degrees between the speakers; 0 = older engine */
+    double   loudnessReference;    /* volume scalar; 0 = older engine */
+    uint32_t loudnessOn;
+    float    loudnessDepthDb;      /* below the reference right now */
+    double   trackGainTarget;      /* LUFS; 0 = older engine */
+    uint64_t trackGainTrack;       /* as last sent */
+    uint32_t trackGainOn;
+    float    trackGainDb;          /* applied right now */
+    uint32_t linearPhase;
 } RoomcutClientState;
 
 typedef struct {
@@ -103,14 +116,14 @@ typedef struct {
     double centerFocus;
     double crossfeed;
     double roomReduce;
-    double spatialMode;   /* 0 = speaker (XTC), 1 = headphone (crossfeed) */
+    double spatialMode;   /* 0 = speaker, 1 = headphone, 2 / 3 = with Ambience */
     double highpassHz;    /* dynamics: 0 = off */
     double compAmount;    /* dynamics: 0..100 leveling amount, 0 = off */
     double roomType;      /* virtual room: 0 = off, 1 = Studio, 2 = Living Room, 3 = Hall */
     double roomAmount;    /* virtual room: 0..100, 50 = reference level */
-    double surroundType;      /* upmix: 0 = off, 2 = virtual 5.1, 3 = virtual 7.1 */
-    double centerWidth;     /* upmix centre trim, -12..+6 */
-    double surroundDepth;   /* upmix surround trim, -12..+6 */
+    double surroundType;      /* 0 = off; headphones 2 = 5.1, 3 = 7.1; speakers 2 = Wide, 3 = 3D; both 4 = Auto */
+    double centerWidth;     /* upmix centre steering, 0..100 */
+    double surroundDepth;   /* upmix surround steering, 0..100 */
     double bedRenderer;     /* headphone bed: 0 = system renderer where attached, 1 = built-in */
     RoomcutClientParamBand parametric[ROOMCUT_CLIENT_PARAM_BANDS];
     RoomcutClientParamDynamics dynamics[ROOMCUT_CLIENT_PARAM_BANDS];
@@ -220,6 +233,8 @@ int roomcutClientOutputDeviceCount(void);
 int roomcutClientOutputDeviceInfo(int index, char* uidOut, int uidCap,
                                   char* nameOut, int nameCap);
 int roomcutClientAudioFormat(const char* uid, RoomcutClientAudioFormat* out);
+/* 0 = the device does not say, 1 = speakers, 2 = headphones. */
+int roomcutClientOutputKind(const char* uid);
 
 /* One physical format the real output device can run at. */
 typedef struct {
@@ -304,6 +319,42 @@ int roomcutClientSetParams(double preampDb,
                            const RoomcutClientParamBand parametric[ROOMCUT_CLIENT_PARAM_BANDS],
                            const RoomcutClientParamDynamics dynamics[ROOMCUT_CLIENT_PARAM_BANDS]);
 
+/* How far apart the speakers stand, in degrees as the listener sees them (the
+ * engine clamps and keeps it). Needs CAP_SPEAKER_STAGE. */
+int roomcutClientSetSpeakerAngle(double degrees);
+
+/* Loudness compensation below `reference`, a volume scalar in 0.1..1 (the engine
+ * clamps and keeps both). Needs CAP_LOUDNESS. */
+int roomcutClientSetLoudness(int on, double reference);
+
+/* EQ bands above the lowest bass without phase shift, about 25 ms later. Needs CAP_LINEAR_PHASE. */
+int roomcutClientSetLinearPhase(int on);
+
+/* One loudness for every track. Needs CAP_TRACK_GAIN. Send it on every change
+ * of track (0 = none known) with what the track, or the loudest one of its
+ * album, measured before, or a usual loudness; `outLevel` gets what the track
+ * before it measured. */
+enum { ROOMCUT_CLIENT_TRACK_GUESS = 0, ROOMCUT_CLIENT_TRACK_MEASURED = 1, ROOMCUT_CLIENT_TRACK_ALBUM = 2,
+       ROOMCUT_CLIENT_TRACK_LIKE = 3 };
+typedef struct {
+    int      on;
+    double   target;         /* LUFS, -24..-10 */
+    uint64_t track;
+    uint64_t album;          /* 0 = the track is on its own */
+    double   expected;       /* LUFS */
+    double   expectedPeakDb;
+    uint32_t basis;          /* MEASURED: this track was; ALBUM: others of its album were;
+                                LIKE: a guess from its artist's tracks */
+} RoomcutClientTrackGain;
+typedef struct {
+    uint64_t track;
+    uint64_t album;
+    double   loudness;       /* LUFS, integrated */
+    double   peakDb;
+    double   seconds;        /* 0 = nothing measured */
+} RoomcutClientTrackLevel;
+int roomcutClientSetTrackGain(const RoomcutClientTrackGain* gain, RoomcutClientTrackLevel* outLevel);
+
 /* Push the listener's live head orientation (degrees, + = turned right).
  * active = 0 means the tracker stopped delivering and the renderer fades out.
  * Cheap enough to call at the tracker's own rate (AirPods deliver ~50 Hz). */
@@ -336,6 +387,11 @@ int roomcutClientFitCorrection(const double* freqHz, const double* db, int count
 int roomcutClientFitFilters(const RoomcutClientParamBand* filters, int count, double sampleRate,
                             RoomcutClientParamBand* out,
                             double* rmsErrorDb, double* overshootDb);
+
+/* Response of one band in dB at `count` frequencies, as the engine renders it
+ * at `sampleRate`. `enabled` is ignored. 0 = ok, -1 = null pointer or bad rate. */
+int roomcutClientFilterResponse(const RoomcutClientParamBand* band, double sampleRate,
+                                const double* freqHz, double* outDb, int count);
 
 /* Builtin preset enumeration (no engine connection needed). */
 int roomcutClientPresetCount(void);

@@ -23,6 +23,9 @@ AudioDeviceID defaultOutput();
 int setDefaultOutput(AudioDeviceID device);
 
 int audioFormat(AudioDeviceID device, AudioFormat* out);
+// From the data source, else the first output stream's terminal type.
+enum class OutputKind { Unknown, Speaker, Headphone };
+OutputKind outputKind(AudioDeviceID device);
 // Returns the total option count, or a negative error.
 int formatOptions(AudioDeviceID device, std::vector<FormatOption>& out);
 int setFormat(AudioDeviceID device, double sampleRate, unsigned bitDepth);

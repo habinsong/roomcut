@@ -75,7 +75,7 @@ extension EngineParameters {
         p.roomType = clamp(p.roomType, 0, 3).rounded()
         p.roomAmount = clamp(p.roomAmount, 0, 100)
         // 1 is not a layout: the older ambience surround lives in spatialMode.
-        p.surroundType = clamp(p.surroundType, 0, 3).rounded()
+        p.surroundType = clamp(p.surroundType, 0, 4).rounded()
         if p.surroundType == 1 { p.surroundType = 0 }
         p.centerWidth = clamp(p.centerWidth, 0, 100)
         p.surroundDepth = clamp(p.surroundDepth, 0, 100)
@@ -103,6 +103,10 @@ extension EngineParameters {
         // clearing them keeps the UI honest about what is actually playing.
         if !status.supportsVirtualRoom { p.roomType = 0 }
         if !status.supportsUpmix { p.surroundType = 0 }
+        if !status.supportsSpeakerStage {
+            let headphone = p.spatialMode == 1 || p.spatialMode == 2
+            if p.surroundType > (headphone ? 3 : 2) { p.surroundType = 2 }
+        }
         if !status.supportsBedRenderer { p.bedRenderer = 0 }
         if !status.supportsDynamicEq {
             p.parametric = p.parametric.map {

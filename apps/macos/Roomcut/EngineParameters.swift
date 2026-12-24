@@ -117,7 +117,7 @@ public struct EngineParameters: Equatable {
     public var compAmount: Double    // dynamics: 0..100 leveling amount, 0 = off
     public var roomType: Double      // virtual room: 0 = off, 1 = Studio, 2 = Living Room, 3 = Hall
     public var roomAmount: Double    // virtual room: 0..100, 50 = reference level
-    public var surroundType: Double    // upmix: 0 = off, 2 = virtual 5.1, 3 = virtual 7.1
+    public var surroundType: Double    // 0 = off, 2 = 5.1 / Wide, 3 = 7.1 / 3D, 4 = Auto
     public var centerWidth: Double   // upmix centre steering, 0..100
     public var surroundDepth: Double // upmix surround steering, 0..100
     public var bedRenderer: Double   // headphone 5.1/7.1 bed: 0 = system renderer (Apple), 1 = built-in

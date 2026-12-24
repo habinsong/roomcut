@@ -8,7 +8,7 @@ extension RoomcutViewModel {
     // The preset the current settings are, or nil once anything was moved off it.
     public var activeSpacePreset: SpacePreset? {
         let parameters = editor.snapshot.parameters
-        let crossfeedRendered = !spatialOutputIsHeadphone || !(headTrackingActive || surroundType >= 2)
+        let crossfeedRendered = spatialOutputIsHeadphone ? !(headTrackingActive || surroundType >= 2) : surroundType < 3
         return spacePresets.first { $0.matches(parameters, crossfeedRendered: crossfeedRendered) }
     }
 
@@ -16,12 +16,11 @@ extension RoomcutViewModel {
     // to undo.
     public func applySpacePreset(_ preset: SpacePreset) {
         guard ensureSpatialAvailable(), preset.headphone == spatialOutputIsHeadphone else { return }
-        // An engine without the upmix has only Off and Ambience to offer.
-        let surround = surroundChoices.contains(preset.surround) ? preset.surround : .off
+        let surround = offered(preset.surround)
         editor.update {
             $0.parameters.spatialMode = Self.encodeSpatialMode(headphone: preset.headphone,
                                                                surround: surround == .ambience)
-            $0.parameters.surroundType = surround == .virtual71 ? 3 : (surround == .virtual51 ? 2 : 0)
+            $0.parameters.surroundType = surround.layout
             $0.parameters.roomType = preset.roomType
             $0.parameters.roomAmount = preset.roomAmount
             $0.parameters.spatialWidth = preset.width
@@ -33,6 +32,23 @@ extension RoomcutViewModel {
         }
         preferences.setSpacePresetID(preset.id, headphone: preset.headphone)
         schedulePushParams(preservingPresetSelection: true)
+    }
+
+    var spaceIsUntouched: Bool {
+        guard let active = activeSpacePreset?.id else { return false }
+        return active == SpacePresetLibrary.reference(headphone: spatialOutputIsHeadphone).id
+            || active == SpacePresetLibrary.auto(headphone: spatialOutputIsHeadphone).id
+    }
+
+    // Once, on the first engine that has it: a Space nobody has set starts on Auto.
+    func adoptAutoSpace() {
+        guard speakerStageAvailable, !preferences.autoSpaceAdopted, !isEditingParams else { return }
+        preferences.autoSpaceAdopted = true
+        for headphone in [false, true]
+        where preferences.spacePresetID(headphone: headphone) == SpacePresetLibrary.reference(headphone: headphone).id {
+            preferences.setSpacePresetID(SpacePresetLibrary.auto(headphone: headphone).id, headphone: headphone)
+        }
+        if spaceIsUntouched { applySpacePreset(SpacePresetLibrary.auto(headphone: spatialOutputIsHeadphone)) }
     }
 
     // Speaker ↔ Headphone. What the output being left was playing is remembered

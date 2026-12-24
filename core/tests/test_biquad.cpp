@@ -10,6 +10,9 @@
 #include "Biquad.hpp"
 
 #include <cmath>
+#include <algorithm>
+#include <complex>
+#include <cstdint>
 #include <cstdio>
 #include <vector>
 
@@ -138,7 +141,78 @@ static void test_degenerate_inputs() {
     CHECK(std::isfinite(bq.magnitudeDbAt(1000.0, kFs)), "above-Nyquist clamp stays finite");
 }
 
+// The analog curve each type stands for (RBJ cookbook prototypes), in dB.
+static double analogDb(BiquadType type, double u, double gainDb, double q) {
+    using C = std::complex<double>;
+    const C s(0.0, u);
+    const double A = std::pow(10.0, gainDb / 40.0), r = std::sqrt(A) / q;
+    C h = 1.0;
+    switch (type) {
+        case BiquadType::Bell:      h = (s * s + s * A / q + 1.0) / (s * s + s / (A * q) + 1.0); break;
+        case BiquadType::LowShelf:  h = A * (s * s + r * s + A) / (A * s * s + r * s + 1.0); break;
+        case BiquadType::HighShelf: h = A * (A * s * s + r * s + 1.0) / (s * s + r * s + A); break;
+        case BiquadType::HighPass:  h = s * s / (s * s + s / q + 1.0); break;
+        case BiquadType::LowPass:   h = 1.0 / (s * s + s / q + 1.0); break;
+        default: break;
+    }
+    return 20.0 * std::log10(std::abs(h));
+}
+
+static void test_curves_do_not_cramp_towards_nyquist() {
+    // What the filter does must not depend on the rate it runs at: measured
+    // against the analog curve over the audible range, wherever that curve is
+    // above -40 dB. The bilinear design was up to 12 dB off here.
+    struct Case { const char* name; BiquadType type; };
+    const Case cases[] = {{"bell", BiquadType::Bell}, {"low shelf", BiquadType::LowShelf}, {"high shelf", BiquadType::HighShelf},
+                          {"high-pass", BiquadType::HighPass}, {"low-pass", BiquadType::LowPass}};
+    for (double fs : {44100.0, 48000.0, 96000.0, 192000.0, 768000.0}) {
+        for (const Case& c : cases) {
+            double worst[2] = {0.0, 0.0};
+            const bool gain = c.type == BiquadType::Bell || c.type == BiquadType::LowShelf || c.type == BiquadType::HighShelf;
+            for (double freq = 20.0; freq <= 16000.0; freq *= 1.3) {
+                for (double db : {-18.0, -12.0, -3.0, 3.0, 12.0, 18.0}) {
+                    if (!gain && db != 3.0) continue;
+                    for (double q : {0.5, 0.707, 1.41, 4.0}) {
+                        if (gain && c.type != BiquadType::Bell && q > 1.0) continue;
+                        Biquad bq;
+                        bq.set(c.type, fs, freq, db, q);
+                        for (double f = 20.0; f <= 20000.0; f *= 1.08) {
+                            const double want = analogDb(c.type, f / freq, db, q);
+                            if (want < -40.0) continue;
+                            double& w = worst[freq > 8000.0];
+                            w = std::max(w, std::fabs(bq.magnitudeDbAt(f, fs) - want));
+                        }
+                    }
+                }
+            }
+            std::printf("  %6.0f Hz %-10s off its analog curve by at most %.2f dB up to 8 kHz, %.2f dB up to 16 kHz\n", fs, c.name, worst[0], worst[1]);
+            CHECK(worst[0] < 1.2, "bands up to 8 kHz follow the analog curve");
+            CHECK(worst[1] < (fs > 90000.0 ? 0.4 : 1.4), "and bands up to 16 kHz nearly do");
+        }
+    }
+}
+
+static void test_a_cut_undoes_a_boost() {
+    for (BiquadType type : {BiquadType::Bell, BiquadType::LowShelf, BiquadType::HighShelf}) {
+        for (double freq : {60.0, 1000.0, 14000.0}) {
+            Biquad up, down;
+            up.set(type, 44100.0, freq, 9.0, 0.9);
+            down.set(type, 44100.0, freq, -9.0, 0.9);
+            uint32_t state = 5;
+            double worst = 0.0;
+            for (int i = 0; i < 20000; ++i) {
+                state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+                const float x = static_cast<float>(state / 4294967296.0 - 0.5);
+                worst = std::max(worst, std::fabs(static_cast<double>(down.processSample(up.processSample(x, 0), 0)) - x));
+            }
+            CHECK(worst < 1e-5, "the same cut after a boost gives the signal back");
+        }
+    }
+}
+
 int main() {
+    test_curves_do_not_cramp_towards_nyquist();
+    test_a_cut_undoes_a_boost();
     test_flat_passthrough();
     test_bell_center_gain();
     test_shelves();

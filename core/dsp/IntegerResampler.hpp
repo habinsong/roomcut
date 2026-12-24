@@ -31,8 +31,8 @@ namespace roomcut {
 
 namespace integer_resampler {
 
-constexpr std::size_t kMaxFactor = 8;
-constexpr std::size_t kMaxTaps = 127;
+constexpr std::size_t kMaxFactor = 16;    // SceneSplitter at 705.6 / 768 kHz
+constexpr std::size_t kMaxTaps = 255;
 constexpr std::size_t kMaxChannels = 7;
 constexpr double kPassHz = 24000.0;
 constexpr double kStopDb = 100.0;
@@ -79,17 +79,15 @@ inline std::size_t designLowPass(double rate, std::size_t factor, float* taps) {
 }
 
 inline float dot(const float* a, const float* b, std::size_t n) {
-    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    float s[16] = {};
     std::size_t k = 0;
-    for (; k + 3 < n; k += 4) {
-        s0 += a[k] * b[k];
-        s1 += a[k + 1] * b[k + 1];
-        s2 += a[k + 2] * b[k + 2];
-        s3 += a[k + 3] * b[k + 3];
-    }
-    float sum = (s0 + s1) + (s2 + s3);
+    for (; k + 16 <= n; k += 16)
+        for (std::size_t i = 0; i < 16; ++i) s[i] += a[k + i] * b[k + i];
+    float sum = 0.0f;
     for (; k < n; ++k) sum += a[k] * b[k];
-    return sum;
+    for (std::size_t i = 0; i < 8; ++i) s[i] += s[i + 8];
+    for (std::size_t i = 0; i < 4; ++i) s[i] += s[i + 4];
+    return sum + ((s[0] + s[1]) + (s[2] + s[3]));
 }
 
 } // namespace integer_resampler
@@ -116,16 +114,27 @@ public:
     // in[c] holds frames * factor() samples; out[c] receives frames.
     void process(const float* const* in, float* const* out, std::size_t frames) {
         std::size_t written = 0;
+        float frame[integer_resampler::kMaxChannels];
+        const float* one[integer_resampler::kMaxChannels] = {};
         for (std::size_t i = 0; i < frames * factor_; ++i) {
-            head_ = head_ == 0 ? length_ - 1 : head_ - 1;
-            for (std::size_t c = 0; c < channels_; ++c) history_[c][head_] = history_[c][head_ + length_] = in[c][i];
-            if (phase_ == 0) {
-                for (std::size_t c = 0; c < channels_; ++c)
-                    out[c][written] = integer_resampler::dot(taps_, history_[c] + head_, length_);
-                ++written;
-            }
-            phase_ = phase_ + 1 == factor_ ? 0 : phase_ + 1;
+            for (std::size_t c = 0; c < channels_; ++c) one[c] = in[c] + i;
+            if (!push(one, frame)) continue;
+            for (std::size_t c = 0; c < channels_; ++c) out[c][written] = frame[c];
+            ++written;
         }
+    }
+
+    // One frame of the stream (in[c] points at channel c's sample). True on the
+    // first of every factor() frames, when `out` holds a frame of the low rate.
+    bool push(const float* const* in, float* out) {
+        head_ = head_ == 0 ? length_ - 1 : head_ - 1;
+        for (std::size_t c = 0; c < channels_; ++c) history_[c][head_] = history_[c][head_ + length_] = *in[c];
+        const bool due = phase_ == 0;
+        if (due) {
+            for (std::size_t c = 0; c < channels_; ++c) out[c] = integer_resampler::dot(taps_, history_[c] + head_, length_);
+        }
+        phase_ = phase_ + 1 == factor_ ? 0 : phase_ + 1;
+        return due;
     }
 
 private:
@@ -148,7 +157,7 @@ public:
         for (std::size_t p = 0; p < factor_; ++p)
             for (std::size_t q = 0; q < span_; ++q) {
                 const std::size_t n = p + q * factor_;
-                phases_[p][q] = n < length_ ? taps[n] * static_cast<float>(factor_) : 0.0f;
+                phases_[p / kLane][q][p % kLane] = n < length_ ? taps[n] * static_cast<float>(factor_) : 0.0f;
             }
         reset();
     }
@@ -167,15 +176,25 @@ public:
         for (std::size_t i = 0; i < frames; ++i) {
             head_ = head_ == 0 ? span_ - 1 : head_ - 1;
             for (std::size_t c = 0; c < channels_; ++c) history_[c][head_] = history_[c][head_ + span_] = in[c][i];
-            for (std::size_t p = 0; p < factor_; ++p)
-                for (std::size_t c = 0; c < channels_; ++c)
-                    out[c][i * factor_ + p] = integer_resampler::dot(phases_[p], history_[c] + head_, span_);
+            // kLane output phases at a time.
+            for (std::size_t c = 0; c < channels_; ++c) {
+                const float* past = history_[c] + head_;
+                float* to = out[c] + i * factor_;
+                for (std::size_t lane = 0; lane * kLane < factor_; ++lane) {
+                    float sum[kLane] = {};
+                    for (std::size_t q = 0; q < span_; ++q)
+                        for (std::size_t p = 0; p < kLane; ++p) sum[p] += past[q] * phases_[lane][q][p];
+                    const std::size_t count = std::min(kLane, factor_ - lane * kLane);
+                    for (std::size_t p = 0; p < count; ++p) to[lane * kLane + p] = sum[p];
+                }
+            }
         }
     }
 
 private:
     std::size_t factor_ = 1, channels_ = 0, length_ = 1, span_ = 1, head_ = 0;
-    float phases_[integer_resampler::kMaxFactor][integer_resampler::kMaxTaps] = {{1.0f}};
+    static constexpr std::size_t kLane = 8;
+    float phases_[integer_resampler::kMaxFactor / kLane][integer_resampler::kMaxTaps][kLane] = {{{1.0f}}};
     float history_[integer_resampler::kMaxChannels][2 * integer_resampler::kMaxTaps] = {};
 };
 

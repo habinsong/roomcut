@@ -5,13 +5,12 @@
  * block at a time. This bridges the two with a fixed delay of one block, plus
  * whatever the renderer's own output lags its input:
  *
- *   - Every frame entering the stage is delayed by latencyFrames(), whatever
- *     the stage then does with it, so switching between the built-in render
- *     and the external one never jumps in time. The latency is constant while
- *     a renderer is attached, which is what makes it reportable.
- *   - The undelayed frame is upmixed here (a second Upmixer, so the stage's own
- *     path is untouched) and queued; each full block goes to the renderer, and
- *     its output lines up exactly with the delayed frame.
+ *   - Every frame the stage renders is delayed by latencyFrames(), channels
+ *     and input alike, whatever the stage then does with it, so switching
+ *     between the built-in render and the external one never jumps in time. The
+ *     latency is constant while a renderer is attached.
+ *   - The undelayed channels are queued; each full block goes to the renderer,
+ *     and its output lines up exactly with the delayed frame.
  *   - The external output replaces the built-in bed over 20 ms, both ways.
  *
  * Measuring AUSpatialMixer is why the block exists at all: one render call per
@@ -26,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <utility>
 
 #include "BedRenderer.hpp"
 #include "Upmixer.hpp"
@@ -45,6 +45,12 @@ public:
     bool attached() const { return renderer_ != nullptr; }
     std::size_t latencyFrames() const { return attached() ? delay_ : 0; }
 
+    // What the stage works on: the channels, and the input on the same clock.
+    struct Frame {
+        UpmixFrame bed;
+        double dryL = 0.0, dryR = 0.0;
+    };
+
     void prepare(double fs) {
         block_ = renderer_ ? renderer_->blockFrames() : 0;
         const std::size_t lag = renderer_ ? renderer_->latencyFrames() : 0;
@@ -53,42 +59,30 @@ public:
             block_ = 0;
         }
         delay_ = renderer_ ? block_ + lag : 0;
-        upmix_.prepare(fs);
         gainStep_ = 1.0 / std::max(1.0, fs * kFadeSeconds);
         for (std::size_t c = 0; c < kChannels; ++c) channelPointers_[c] = input_[c].data();
     }
 
-    void setLayout(int layout) { upmix_.setLayout(layout); }
-    void setSurroundLevels(double centreWidth, double surroundDepth) {
-        upmix_.setCentreWidth(centreWidth);
-        upmix_.setSurroundDepth(surroundDepth);
-    }
-
     // `wanted`: the stage is rendering an upmixed bed for headphones.
     void reset(int layout, bool wanted) {
-        delayL_.fill(0.0);
-        delayR_.fill(0.0);
+        line_.fill(Frame{});
         for (auto& channel : input_) channel.fill(0.0f);
         outputL_.fill(0.0f);
         outputR_.fill(0.0f);
         delayWrite_ = fill_ = 0;
-        upmix_.reset();
         running_ = attached() && wanted && renderer_->canRender(layout);
         renderLayout_ = layout;
         gain_ = running_ ? 1.0 : 0.0;
         externalL_ = externalR_ = 0.0;
     }
 
-    // Call first thing for every frame the stage sees. Replaces left/right with
-    // the frame from latencyFrames() ago. `replace`, when given, is what the
-    // renderer gets instead of this frame's upmix (a probe burst).
-    inline void input(double& left, double& right, int layout, bool wanted, double headYawDegrees,
+    // Every frame the stage sees, channels and all. Replaces it with the frame
+    // from latencyFrames() ago. `replace`, when given, is what the renderer gets
+    // instead of this frame's channels (a probe burst).
+    inline void input(Frame& frame, int layout, bool wanted, double headYawDegrees,
                       const UpmixFrame* replace = nullptr) {
-        const double inL = left, inR = right;
-        left = delayL_[delayWrite_];
-        right = delayR_[delayWrite_];
-        delayL_[delayWrite_] = inL;
-        delayR_[delayWrite_] = inR;
+        const UpmixFrame up = replace ? *replace : frame.bed;
+        std::swap(frame, line_[delayWrite_]);
         delayWrite_ = delayWrite_ + 1 < delay_ ? delayWrite_ + 1 : 0;
 
         const bool target = wanted && renderer_->canRender(layout);
@@ -99,9 +93,6 @@ public:
         if (running_) {
             externalL_ = outputL_[fill_];
             externalR_ = outputR_[fill_];
-            UpmixFrame up;
-            upmix_.process(inL, inR, up);
-            if (replace) up = *replace;
             const double channels[kChannels] = {up.centre, up.frontL, up.frontR, up.sideL, up.sideR, up.backL, up.backR};
             for (std::size_t c = 0; c < kChannels; ++c) input_[c][fill_] = static_cast<float>(channels[c]);
             if (++fill_ == block_) {
@@ -148,8 +139,7 @@ private:
     int renderLayout_ = Upmixer::kOff;
     double gain_ = 0.0, gainStep_ = 1.0;
     double externalL_ = 0.0, externalR_ = 0.0;
-    Upmixer upmix_{};
-    std::array<double, kMaxBlockFrames + kMaxRendererLatencyFrames> delayL_{}, delayR_{};
+    std::array<Frame, kMaxBlockFrames + kMaxRendererLatencyFrames> line_{};
     std::array<std::array<float, kMaxBlockFrames>, kChannels> input_{};
     std::array<float, kMaxBlockFrames> outputL_{}, outputR_{};
     const float* channelPointers_[kChannels] = {};

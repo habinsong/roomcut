@@ -6,9 +6,10 @@
 // Run: build/benchmark-dsp <sample-rate> <block-frames> <update-ms,0=steady> <full-effects,0|1>
 //      [dynamic-bands] — optional, how many parametric bands run their dynamic side
 //      [room-type]     — optional, virtual room 0=off 1=Studio 2=Living 3=Hall
-//      [surround-type] — optional, upmix 0=off 2=5.1 3=7.1 (headphones)
+//      [surround-type] — optional, 0=off; headphones 2=5.1 3=7.1; speakers 2=Wide 3=3D
 //      [bed-renderer]  — optional, 0 = the attached system renderer, 1 = built-in bed
 //                        (only differs in the ROOMCUT_BENCH_SYSTEM_BED build)
+//      [speakers]      — optional, 1 = render for speakers instead of headphones
 #include "DSPChain.hpp"
 #ifdef ROOMCUT_BENCH_SYSTEM_BED
 #include "SpatialMixerBedRenderer.hpp"
@@ -59,7 +60,7 @@ void* operator new[](std::size_t bytes) { return ::operator new(bytes); }
 void operator delete[](void* pointer) noexcept { ::operator delete(pointer); }
 
 int main(int argc, char** argv) {
-    if (argc < 5 || argc > 9) return 64;
+    if (argc < 5 || argc > 10) return 64;
     const double fs = std::atof(argv[1]);
     const auto block = static_cast<std::size_t>(std::atoi(argv[2]));
     const double updateMs = std::atof(argv[3]);
@@ -68,6 +69,7 @@ int main(int argc, char** argv) {
     const int roomType = argc >= 7 ? std::atoi(argv[6]) : 0;
     const int surroundType = argc >= 8 ? std::atoi(argv[7]) : 0;
     const int bedRenderer = argc >= 9 ? std::atoi(argv[8]) : 0;
+    const bool speakers = argc >= 10 && std::atoi(argv[9]) != 0;
     if (!(fs >= 44100 && fs <= 768000) || block == 0 || block > 8192 || updateMs < 0) return 64;
 #ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
@@ -95,14 +97,15 @@ int main(int argc, char** argv) {
             params.parametric[b] = {true, 0, 100.0 * std::pow(2.0, b), 3, 1};
     }
     if (roomType > 0) {
-        params.spatialMode = 1;   // the virtual room is headphone-only
+        params.spatialMode = 1;
         params.roomType = roomType;
         params.roomAmount = 50;
     }
     if (surroundType >= 2) {
-        params.spatialMode = 1;   // the upmix renders virtual speakers, headphones only
+        params.spatialMode = 1;
         params.surroundType = surroundType;
     }
+    if (speakers) params.spatialMode = 0;
     params.bedRenderer = bedRenderer != 0 ? 1.0 : 0.0;
 #ifdef ROOMCUT_BENCH_SYSTEM_BED
     roomcut::SpatialMixerBedRenderer bedCurrent, bedReference;

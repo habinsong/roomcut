@@ -126,6 +126,7 @@ final class AppPreferences: ObservableObject {
     @Published private(set) var hotkeys: [HotkeyAction: HotkeyBinding]
     @Published private(set) var updateCheckEnabled: Bool
     @Published private(set) var suspendsSpaceInCalls: Bool
+    @Published private(set) var keepsAlbumLoudness: Bool
     // Per-app volume, by bundle ID; only apps that were changed.
     private(set) var appVolumes: [String: Double]
     private(set) var mutedApps: Set<String>
@@ -138,10 +139,16 @@ final class AppPreferences: ObservableObject {
         static let language = "com.roomcut.language"
         static let speakerSpacePreset = "com.roomcut.space.preset.speaker"
         static let headphoneSpacePreset = "com.roomcut.space.preset.headphone"
+        static let outputKinds = "com.roomcut.space.outputIsHeadphone"
+        static let speakerPlacements = "com.roomcut.space.speakerPlacements"
+        static let manualSpeakerAngle = "com.roomcut.space.manualSpeakerAngle"
+        static let loudnessReferences = "com.roomcut.loudness.references"
+        static let autoSpaceAdopted = "com.roomcut.space.autoAdopted"
         static let hotkeysEnabled = "com.roomcut.hotkeys.enabled"
         static let hotkeys = "com.roomcut.hotkeys.bindings"
         static let updateCheck = "com.roomcut.update.enabled"
         static let suspendsSpaceInCalls = "com.roomcut.calls.suspendsSpace"
+        static let keepsAlbumLoudness = "com.roomcut.trackGain.keepsAlbums"
         static let appVolumes = "com.roomcut.apps.volumes"
         static let mutedApps = "com.roomcut.apps.muted"
     }
@@ -158,6 +165,7 @@ final class AppPreferences: ObservableObject {
         hotkeys = Self.loadHotkeys(defaults)
         updateCheckEnabled = defaults.object(forKey: Key.updateCheck) as? Bool ?? true
         suspendsSpaceInCalls = defaults.object(forKey: Key.suspendsSpaceInCalls) as? Bool ?? true
+        keepsAlbumLoudness = defaults.object(forKey: Key.keepsAlbumLoudness) as? Bool ?? true
         appVolumes = (defaults.dictionary(forKey: Key.appVolumes) as? [String: Double] ?? [:])
             .filter { $0.value >= 0 && $0.value <= 1 }
         mutedApps = Set(defaults.stringArray(forKey: Key.mutedApps) ?? [])
@@ -213,12 +221,48 @@ final class AppPreferences: ObservableObject {
     func setLayout(_ value: RoomcutNowPlayingLayout) { layout = value; defaults.set(value.rawValue, forKey: Key.layout) }
     func setAppearance(_ value: RoomcutAppearance) { appearance = value; defaults.set(value.rawValue, forKey: Key.appearance) }
     func setThemeSync(_ value: Bool) { themeSync = value; defaults.set(value, forKey: Key.themeSync) }
+    func setKeepsAlbumLoudness(_ value: Bool) { keepsAlbumLoudness = value; defaults.set(value, forKey: Key.keepsAlbumLoudness) }
     // The Space preset each output was last left on; nil once it was adjusted.
     func spacePresetID(headphone: Bool) -> String? {
         defaults.string(forKey: headphone ? Key.headphoneSpacePreset : Key.speakerSpacePreset)
     }
     func setSpacePresetID(_ id: String?, headphone: Bool) {
         defaults.set(id, forKey: headphone ? Key.headphoneSpacePreset : Key.speakerSpacePreset)
+    }
+    // Speaker or Headphone, as last picked for each device.
+    var remembersOutputs: Bool { defaults.object(forKey: Key.outputKinds) != nil }
+    func outputIsHeadphone(uid: String) -> Bool? {
+        (defaults.dictionary(forKey: Key.outputKinds) as? [String: Bool])?[uid]
+    }
+    func setOutputIsHeadphone(_ value: Bool, uid: String) {
+        var kinds = defaults.dictionary(forKey: Key.outputKinds) as? [String: Bool] ?? [:]
+        kinds[uid] = value
+        defaults.set(kinds, forKey: Key.outputKinds)
+    }
+    func loudnessReference(uid: String) -> Double? {
+        (defaults.dictionary(forKey: Key.loudnessReferences) as? [String: Double])?[uid]
+    }
+    func setLoudnessReference(_ value: Double, uid: String) {
+        var references = defaults.dictionary(forKey: Key.loudnessReferences) as? [String: Double] ?? [:]
+        references[uid] = value
+        defaults.set(references, forKey: Key.loudnessReferences)
+    }
+    func speakerPlacement(uid: String) -> SpeakerPlacement? {
+        SpeakerPlacement(stored: (defaults.dictionary(forKey: Key.speakerPlacements) as? [String: [Double]])?[uid])
+    }
+    func setSpeakerPlacement(_ value: SpeakerPlacement, uid: String) {
+        var placements = defaults.dictionary(forKey: Key.speakerPlacements) as? [String: [Double]] ?? [:]
+        placements[uid] = value.stored
+        defaults.set(placements, forKey: Key.speakerPlacements)
+    }
+    // The angle set by hand, kept while a distance is in use.
+    var manualSpeakerAngle: Double? {
+        get { defaults.object(forKey: Key.manualSpeakerAngle) as? Double }
+        set { defaults.set(newValue, forKey: Key.manualSpeakerAngle) }
+    }
+    var autoSpaceAdopted: Bool {
+        get { defaults.bool(forKey: Key.autoSpaceAdopted) }
+        set { defaults.set(newValue, forKey: Key.autoSpaceAdopted) }
     }
     func setLanguage(_ value: AppLanguage) {
         language = value

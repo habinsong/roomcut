@@ -22,7 +22,8 @@ struct SpatialFieldView: View {
 
     private var settings: SpatialSceneSettings {
         SpatialSceneSettings(width: width, center: center, crossfeed: crossfeed,
-            damping: room, headphone: headphone, surround: surroundType,
+            damping: room, headphone: headphone,
+            surround: surroundType >= 4 ? (headphone ? 2 : 3) : surroundType,   // what Auto renders
             ambience: ambience, room: roomType, centerWidth: centerWidth,
             depth: surroundDepth, amount: roomAmount, balance: balance,
             yaw: headYaw, tracking: tracking, dark: scheme == .dark)
@@ -34,7 +35,8 @@ struct SpatialFieldView: View {
     }
 
     private var layoutName: String {
-        if surroundType >= 2 { return headphone ? (surroundType >= 3 ? "7.1" : "5.1") : "Wide" }
+        if surroundType >= 4 { return L("Auto", "Auto", "自動", "Auto", "Auto") }
+        if surroundType >= 2 { return headphone ? (surroundType >= 3 ? "7.1" : "5.1") : (surroundType >= 3 ? "3D" : "Wide") }
         return ambience ? "Ambience" : L("스테레오", "Stereo", "ステレオ", "Stéréo", "Stereo")
     }
 
@@ -70,11 +72,6 @@ struct SpatialFieldView: View {
         .accessibilityLabel(L("청취 공간 설정", "Listening space settings", "リスニング空間設定",
                               "Réglages de l’espace d’écoute", "Hörraum-Einstellungen"))
         .accessibilityValue(accessibilitySummary)
-        .help(L("설정에 따른 3D 청취 공간입니다. 방과 스피커는 고정되고 머리만 실제 방향으로 회전합니다.",
-                "3D settings preview. The room and speakers stay fixed while the head turns.",
-                "設定に応じた3D空間です。部屋とスピーカーは固定され、頭だけが回転します。",
-                "Aperçu 3D des réglages. La pièce et les enceintes restent fixes ; seule la tête tourne.",
-                "3D-Einstellungsvorschau. Raum und Lautsprecher bleiben fest; nur der Kopf dreht sich."))
     }
 
     private var accessibilitySummary: String {
@@ -85,7 +82,7 @@ struct SpatialFieldView: View {
                       "\(L("Balance", "Balance", "バランス", "Balance", "Balance")) \(Int(balance * 100))"]
         if settings.cross > 0 { values.append("\(headphone ? "Crossfeed" : "Crosstalk 3D") \(Int(crossfeed))") }
         if settings.roomIndex > 0 { values.append("\(L("Room Amount", "Room Amount", "ルーム量", "Niveau de salle", "Raumanteil")) \(settings.automaticRoom ? 50 : Int(roomAmount))") }
-        if headphone && settings.upmix { values.append("\(L("Center Width", "Center Width", "センター幅", "Largeur centrale", "Center-Breite")) \(Int(centerWidth))") }
+        if settings.upmix { values.append("\(L("Center Width", "Center Width", "センター幅", "Largeur centrale", "Center-Breite")) \(Int(centerWidth))") }
         if settings.upmix { values.append("\(L("Surround Depth", "Surround Depth", "サラウンド深度", "Profondeur surround", "Surround-Tiefe")) \(Int(surroundDepth))") }
         if headphone && tracking { values.append("\(L("Head Tracking", "Head Tracking", "ヘッドトラッキング", "Suivi de tête", "Kopfverfolgung")) \(Int(headYaw))°") }
         return values.joined(separator: ", ")

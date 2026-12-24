@@ -32,12 +32,16 @@ iOS-inspirierte, moderne Ästhetik trifft auf professionelle Audioverarbeitung: 
 
 - **Hybrid-EQ**: 10-Band-Grafik-EQ (31 Hz – 16 kHz) und 6-Band-Parametrik-EQ (Bell, Shelving, Hoch-/Tiefpass, Notch) mit 5 Makro-Reglern (Bass, Warmth, Vocal, Clarity, Air).
 - **Dynamischer EQ**: Bänder lassen sich dynamisch schalten, um unerwünschte Resonanzen pegelabhängig präzise abzusenken.
-- **Stereobreite & Raumklang**: Präzise Kontrolle über Focus (Mitte) und Space (Seite), Crossfeed, Lautsprecher-/Kopfhörer-Modi sowie ein optionaler virtueller Raum (Studio / Living / Hall), der den Klang auf Kopfhörern aus dem Kopf holt.
+- **Stereobreite & Raumklang**: Präzise Kontrolle über Focus (Mitte) und Space (Seite), Crossfeed, Lautsprecher-/Kopfhörer-Modi sowie ein optionaler virtueller Raum (Studio / Living / Hall), der den Klang auf Kopfhörern aus dem Kopf holt. Surround: Auto, Ambiente, 5.1 / 7.1 auf Kopfhörern, Breit / 3D auf zwei Lautsprechern.
 - **A/B-Vergleich mit Lautstärkeangleichung**: K-gewichteter Pegelabgleich für faire Vergleiche ohne Täuschung durch Lautstärkeunterschiede (`⌘Z` / `⇧⌘Z` Undo/Redo).
 - **Room Tune**: Einfache akustische Einmessung und Resonanzkorrektur über ein iPhone als Messmikrofon (Continuity Camera).
 - **Gerätespezifische Presets**: 25 Werkspresets und automatische Preset-Umschaltung je nach verbundenem Ausgabegerät.
 - **Now Playing & Audio-Inspektor**: Cover-Art, synchrone Songtexte via LRCLIB sowie Echtzeit-Messung von Peak, RMS, Stereobreite, Latenz und Limiter-Aktivität.
 - **Lautstärke pro App**: Eine App leiser oder stumm schalten, ohne die anderen zu ändern.
+- **Loudness bei leiser Wiedergabe**: Gleicht Bässe und Höhen aus, die das Ohr bei geringer Lautstärke schlechter hört. Die Referenzlautstärke wird je Ausgabegerät gespeichert.
+- **Titel gleich laut**: Spielt jeden Titel in der gewählten Lautheit (−24 bis −10 LUFS). Bereits gehörte Titel starten sofort richtig, und ein Album behält die Unterschiede zwischen seinen Titeln.
+- **Linearphasiger EQ**: Entzerrt oberhalb des tiefsten Basses ohne Phasenverschiebung, etwa 25 ms später.
+- **Lautsprecherabstand**: Stellt die Bühne nach Hörabstand und Abstand der Lautsprecher ein, je Ausgabegerät gespeichert.
 - **EQ-Import**: Messdateien oder parametrische EQs aus AutoEq / Equalizer APO laden und auf die sechs Bänder anpassen.
 - **Anrufe**: Solange ein Anruf das Mikrofon nutzt, werden die Raumeffekte abgeschaltet. Standardmäßig an; der EQ bleibt.
 - **Kurzbefehle und Links**: Globale Tastenkürzel (standardmäßig an) und `roomcut://`-Links für Bypass, Presets und Ausgabegerät. Zum Beispiel `open roomcut://bypass/toggle` oder `open "roomcut://preset?name=Flat"`.

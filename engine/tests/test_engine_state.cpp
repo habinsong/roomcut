@@ -136,12 +136,29 @@ static void testParameterCodec() {
 static void testStore(const std::filesystem::path& directory) {
     EngineStateStore store((directory / "engine.state").string());
     CHECK(store.load().presetId.empty(), "missing state has safe defaults");
+    CHECK(store.load().speakerAngle == 0, "an angle nobody set stays unset");
+    CHECK(clampSpeakerAngle(0) == 44 && clampSpeakerAngle(std::nan("")) == 44 && clampSpeakerAngle(5) == 16
+          && clampSpeakerAngle(170) == 80 && clampSpeakerAngle(30) == 30, "speaker angles stay in the range the stage covers");
+    CHECK(!store.load().loudness && store.load().loudnessReference == 1, "loudness starts off, at full volume");
+    CHECK(!store.load().linearPhase && !store.load().trackGain && store.load().trackGainTarget == -16, "linear phase and track gain start off");
+    CHECK(clampTrackGainTarget(0) == -16 && clampTrackGainTarget(std::nan("")) == -16 && clampTrackGainTarget(-40) == -24
+          && clampTrackGainTarget(-5) == -10 && clampTrackGainTarget(-14) == -14, "track targets stay in range");
+    // The volume curve: 64 dB x (1 - sqrt(scalar)).
+    CHECK(loudnessDepthDb(false, 1.0, 20.0) == 0, "no depth while it is off");
+    CHECK(loudnessDepthDb(true, 1.0, 20.0) == 20 && loudnessDepthDb(true, 0.25, 40.0) == 8, "depth counts from the reference");
+    CHECK(loudnessDepthDb(true, 0.25, 20.0) == 0 && loudnessDepthDb(true, 1.0, 60.0) == 30
+          && loudnessDepthDb(true, 1.0, std::nan("")) == 0, "and stays within 0-30 dB");
     PersistentState state;
     state.realOutputUID = "device-A";
     state.preferredOutputUID = "device-B";
     state.presetId = "custom";
     state.keepRoomcutDefault = true;
     state.volumeBoost = 1.5;
+    state.speakerAngle = 36.5;
+    state.loudness = true;
+    state.loudnessReference = 0.45;
+    state.linearPhase = state.trackGain = true;
+    state.trackGainTarget = -14.0;
     state.paramsLine = serializeParamsLine(ChainParams::flat());
     auto dynamic = ChainParams::flat();
     dynamic.parametric[0] = {true, 0, 900.0, -3.0, 1.2, true, -20.0, 6.0, 25.0, 150.0};
@@ -151,7 +168,9 @@ static void testStore(const std::filesystem::path& directory) {
     auto restored = store.load();
     CHECK(restored.realOutputUID == state.realOutputUID && restored.preferredOutputUID == state.preferredOutputUID
           && restored.presetId == state.presetId && restored.paramsLine == state.paramsLine
-          && restored.volumeBoost == 1.5 && restored.keepRoomcutDefault, "stored device and DSP state round-trip");
+          && restored.volumeBoost == 1.5 && restored.speakerAngle == 36.5 && restored.keepRoomcutDefault, "stored device and DSP state round-trip");
+    CHECK(restored.loudness && restored.loudnessReference == 0.45, "the loudness setting round-trips");
+    CHECK(restored.linearPhase && restored.trackGain && restored.trackGainTarget == -14, "linear phase and track gain round-trip");
     ChainParams reloaded;
     CHECK(parseParametricLine(restored.parametricLine, &reloaded)
           && parseDynamicsLine(restored.dynamicsLine, &reloaded), "the saved file reloads its bands");
@@ -174,11 +193,14 @@ static void testStore(const std::filesystem::path& directory) {
     // Long lines and CRLF from manually edited/older files are not split into keys.
     {
         std::ofstream output(directory / "engine.state");
-        output << "realOutputUID=" << std::string(700, 'x') << "\r\npreset=flat\r\nvolumeBoost=nan\r\n";
+        output << "realOutputUID=" << std::string(700, 'x') << "\r\npreset=flat\r\nvolumeBoost=nan\r\nspeakerAngle=nan\r\nloudness=1\r\nloudnessReference=nan\r\ntrackGain=1\r\ntrackGainTarget=nan\r\n";
     }
     restored = store.load();
     CHECK(restored.realOutputUID.size() == 700 && restored.presetId == "flat", "state reader preserves complete lines");
     CHECK(restored.volumeBoost == 1, "invalid boost recovers to unity");
+    CHECK(restored.trackGain && restored.trackGainTarget == -16, "an invalid target recovers to the default");
+    CHECK(restored.loudness && restored.loudnessReference == 1, "an invalid loudness reference recovers to full volume");
+    CHECK(restored.speakerAngle == 44, "an invalid angle recovers to the default");
 }
 
 static void testAtomicReaders(const std::filesystem::path& directory) {

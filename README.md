@@ -29,12 +29,16 @@ Roomcut is a native macOS application that controls and enhances all Mac audio s
 ## Key Features
 
 - **System-wide EQ**: 10-band graphic EQ + 6-band parametric EQ (with dynamic EQ support) and 5 intuitive macro dials (Bass, Warmth, Vocal, Clarity, Air).
-- **Stereo Space**: Adjust width and focus on the side channel while preserving center vocals (Focus/Space controls) plus headphone Crossfeed and an optional Virtual Room (Studio / Living / Hall) — a full simulated space on headphones, a late ambience field on speakers.
+- **Stereo Space**: Adjust width and focus on the side channel while preserving center vocals (Focus/Space controls) plus headphone Crossfeed and an optional Virtual Room (Studio / Living / Hall) — a full simulated space on headphones, a late ambience field on speakers. Surround: Auto, Ambience, 5.1 / 7.1 on headphones and Wide / 3D on two speakers.
 - **Level-Matched A/B**: Instant comparison between two independent slots with K-weighted loudness matching to eliminate volume bias.
 - **Room Tune**: Measure room resonances via Continuity Camera using your iPhone microphone and generate cut-only correction presets.
 - **25 Built-in Presets**: Tailored curves for built-in speakers, headphones, and AirPods, plus custom JSON preset import/export.
 - **Now Playing & Inspect**: Menu bar playback controls, synchronized lyrics via [LRCLIB](https://lrclib.net), and real-time audio telemetry (Peak, RMS, correlation, latency).
 - **App Volumes**: Turn down or mute one app without touching the others.
+- **Low-Volume Loudness**: Restores the bass and treble the ear loses as the volume goes down, from a reference volume kept for each output.
+- **Match Track Loudness**: Plays every track at the loudness you choose (−24 to −10 LUFS). Tracks heard before start at the right level, and an album keeps the differences between its tracks.
+- **Linear-Phase EQ**: Equalizes without phase shift above the lowest bass, about 25 ms later.
+- **Speaker Distance**: Sets the speaker stage from the distance to the speakers and between them, kept for each output.
 - **EQ Import**: Load a measurement file or an AutoEq / Equalizer APO parametric EQ and fit it to the six bands.
 - **Calls**: The space effects switch off while a call is using the microphone. On by default; EQ stays.
 - **Shortcuts & Links**: Global shortcuts (on by default) and `roomcut://` links for bypass, presets and output device. For example, `open roomcut://bypass/toggle` or `open "roomcut://preset?name=Flat"`.

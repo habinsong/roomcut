@@ -15,10 +15,13 @@
 //
 // Targets:
 //   sp_match   speakers: interaural correlation at the ears (IACCa of 500 Hz,
-//              1 kHz and 2 kHz octaves, through AUSpatialMixer's HRTF) with the
-//              speakers close at +-15 deg — desk and computer speakers — as near
-//              as possible to what the unprocessed recording gives from a
-//              standard +-30 deg stereo pair, the layout mixes are made for.
+//              1 kHz and 2 kHz octaves, through AUSpatialMixer's HRTF), with the
+//              two speakers where the engine expects them by default (+-22 deg),
+//              as near as possible to what the recording gives in a room with
+//              five real ones: its 5.1 upmix on the ITU-R BS.775 layout.
+//   immerse    speakers, genre and surround presets: the same correlation as low
+//              as the limits allow. Matching five real speakers leaves a voice-
+//              led mix nearly as it was, because its upmix is nearly all centre.
 //   hp_match   headphones: IACCa of the headphone output as close as possible to
 //              what the same recording gives at the ears over speakers at +-30.
 //   speech     dialogue-to-background ratio (300 Hz - 4 kHz energy of speech over
@@ -28,11 +31,14 @@
 // Limits, every programme of the preset. What the stage settings add to the
 // scene (surround and room): level within +-1 dB, peak up by at most 1 dB,
 // 1/3-octave colour at most 3 dB (speech presets: 2 dB on speech), and on
-// speakers the mono sum down by at most 1 dB. A scene that is searched (genre
-// presets) also has to hold, against Reference: level within +-1.5 dB, peak
-// before the output limiter at most +1 dBFS on a master peaking at -1 dBFS (the
-// limiter takes at most 1 dB off), colour at most 4 dB, mono sum down at most
-// 1 dB. If nothing holds the limits, nothing moves.
+// speakers the mono sum down by at most 1 dB. On speakers level and colour are
+// read at the ears, peak and mono sum at the speakers. A scene that is searched (genre
+// presets) also has to hold, against Reference: level within +-1.5 dB (speakers
+// -2.5 to +1.5), peak before the output limiter at most +1 dBFS on a master
+// peaking at -1 dBFS (headphones), colour at most 4 dB, mono sum down at most
+// 1 dB. Genre presets on speakers also keep a clarity C80 at the ears, measured
+// on a click: at least 20 dB for pop, rock, hip-hop and electronic, 16 dB for
+// ballad, jazz and acoustic, 13 dB for classical. If nothing holds the limits, nothing moves.
 #include "measure.hpp"
 
 struct Scene { bool hp = false; int surround = 0; int room = 0; double amount = 50; double cw = 100, depth = 50; };
@@ -50,10 +56,13 @@ static ChainParams paramsFor(const Scene& s, const Stage& g) {
 }
 
 static Stereo render(const Stereo& in, const ChainParams& p) {
+    // Only a headphone 5.1/7.1 bed uses it, and starting one takes longer than
+    // the render.
+    const bool bed = p.spatialMode == 1 && p.surroundType >= 2;
     SpatialMixerBedRenderer renderer; std::string error;
-    if (!renderer.prepare(kFs, error)) { std::fprintf(stderr, "AU: %s\n", error.c_str()); std::exit(1); }
+    if (bed && !renderer.prepare(kFs, error)) { std::fprintf(stderr, "AU: %s\n", error.c_str()); std::exit(1); }
     DSPChain chain;
-    chain.attachBedRenderer(&renderer);
+    if (bed) chain.attachBedRenderer(&renderer);
     chain.prepare(kFs, 2);
     chain.setParams(p);
     chain.reset();
@@ -91,7 +100,9 @@ static Stereo loadAll(const std::string& path) {
 // The loudest stretch of the track (1 s steps), scaled so its peak is -7 dBFS:
 // 6 dB under a master peaking at -1 dBFS, so the output limiter never acts and
 // the peak it would have had to catch can be read straight off (+6 dB).
-static Stereo excerpt(const std::string& path, double seconds = 10) {
+// Speaker presets use the master itself, peaking at -1 dBFS: the chain's
+// headroom guard and the limiter are part of what is judged.
+static Stereo excerpt(const std::string& path, double seconds = 10, double peakDbfs = -7) {
     const Stereo all = loadAll(path);
     const size_t len = (size_t)(seconds * kFs), step = (size_t)kFs;
     size_t best = 0; double bestE = -1;
@@ -103,7 +114,7 @@ static Stereo excerpt(const std::string& path, double seconds = 10) {
     Stereo s{std::vector<float>(all.l.begin() + best, all.l.begin() + best + len), std::vector<float>(all.r.begin() + best, all.r.begin() + best + len)};
     float peak = 1e-9f;
     for (size_t i = 0; i < len; ++i) peak = std::max({peak, std::abs(s.l[i]), std::abs(s.r[i])});
-    const float g = std::pow(10.0f, -7.0f / 20) / peak;
+    const float g = (float)std::pow(10.0, peakDbfs / 20) / peak;
     for (size_t i = 0; i < len; ++i) { s.l[i] *= g; s.r[i] *= g; }
     return s;
 }
@@ -113,9 +124,9 @@ static double peakDb(const Stereo& x, double skip) {
     return 20 * std::log10(std::max(p, 1e-9));
 }
 
-// One FFT per channel, then everything from it: 1/3-octave energies (colour),
-// the 300 Hz - 4 kHz energy (dialogue ratio) and the octave-band IACC at
-// 500 Hz, 1 kHz and 2 kHz (inverse FFT of each band).
+// One FFT for both channels, then everything from it: 1/3-octave energies
+// (colour), the 300 Hz - 4 kHz energy (dialogue ratio) and the octave-band IACC
+// at 500 Hz, 1 kHz and 2 kHz, summed from the cross-spectrum of each band.
 struct Analysis { std::vector<double> third; double speech = 0; double iaccA = 0; };
 
 static constexpr double kSkip = 2, kSpan = 5.5;
@@ -123,11 +134,17 @@ static constexpr double kSkip = 2, kSpan = 5.5;
 static Analysis analyse(const Stereo& x, bool wantIacc = true) {
     const size_t from = (size_t)(kSkip * kFs), len = std::min(x.l.size() - from, (size_t)(kSpan * kFs));
     size_t n = 1; while (n < len) n <<= 1;
-    std::vector<std::complex<double>> L(n), R(n);
-    for (size_t i = 0; i < len; ++i) { L[i] = x.l[from + i]; R[i] = x.r[from + i]; }
-    binaural::fft(L); binaural::fft(R);
+    std::vector<std::complex<double>> z(n);
+    for (size_t i = 0; i < len; ++i) z[i] = {x.l[from + i], x.r[from + i]};
+    binaural::fft(z);
+    std::vector<std::complex<double>> L(n / 2), R(n / 2);
+    for (size_t i = 1; i < n / 2; ++i) {
+        const std::complex<double> a = z[i], b = std::conj(z[n - i]);
+        L[i] = 0.5 * (a + b);
+        R[i] = std::complex<double>(0, -0.5) * (a - b);
+    }
     Analysis a;
-    auto freq = [&](size_t i) { return (i <= n / 2 ? i : n - i) * kFs / n; };
+    auto freq = [&](size_t i) { return i * kFs / n; };
     for (double fc = 100; fc <= 10000; fc *= std::pow(2.0, 1.0 / 3)) {
         const double lo = fc / std::pow(2.0, 1.0 / 6), hi = fc * std::pow(2.0, 1.0 / 6);
         double e = 1e-20;
@@ -139,18 +156,20 @@ static Analysis analyse(const Stereo& x, bool wantIacc = true) {
     a.speech = 10 * std::log10(s);
     if (wantIacc) {
         double sum = 0;
+        const int lag = (int)(kFs * 0.001);
         for (double fc : {500.0, 1000.0, 2000.0}) {
-            const double lo = fc / std::sqrt(2.0), hi = fc * std::sqrt(2.0);
-            auto back = [&](const std::vector<std::complex<double>>& X) {
-                std::vector<std::complex<double>> b(n);
-                for (size_t i = 0; i < n; ++i) { const double f = freq(i); b[i] = (f >= lo && f <= hi) ? std::conj(X[i]) : 0.0; }
-                binaural::fft(b);
-                std::vector<double> y(len);
-                for (size_t i = 0; i < len; ++i) y[i] = b[i].real() / n;
-                std::reverse(y.begin() + 1, y.end());
-                return y;
-            };
-            sum += iacc(back(L), back(R));
+            const size_t lo = (size_t)std::ceil(fc / std::sqrt(2.0) * n / kFs), hi = (size_t)std::floor(fc * std::sqrt(2.0) * n / kFs);
+            std::vector<double> c(2 * lag + 1);
+            double el = 0, er = 0;
+            for (size_t i = lo; i <= hi; ++i) {
+                el += std::norm(L[i]); er += std::norm(R[i]);
+                const std::complex<double> cross = std::conj(L[i]) * R[i], step = std::polar(1.0, 2 * M_PI * i / n);
+                std::complex<double> turn = std::polar(1.0, -2 * M_PI * i * (double)lag / n) * cross;
+                for (double& v : c) { v += turn.real(); turn *= step; }
+            }
+            double best = 0;
+            for (double v : c) best = std::max(best, std::abs(v));
+            sum += best / std::sqrt(el * er);
         }
         a.iaccA = sum / 3;
     }
@@ -167,33 +186,49 @@ static double colourOf(const Analysis& x, const Analysis& ref) {
 }
 
 struct Prog {
-    std::string name; Stereo in, ref; Analysis refA; bool speech = false;
-    double refLoud = 0, refMono = 0, targetSp = 0, targetHp = 0;
+    std::string name; Stereo in; Analysis refA; bool speech = false;
+    double refLoud = 0, refMono = 0, target = 0;
 };
+
+// What a listener gets: the output itself on headphones, the two speakers where
+// the engine expects them by default otherwise.
+static Stereo heard(const Stereo& x, bool hp) { return hp ? x : speakersToEars(x, DSPChain::kDefaultSpeakerAngle / 2); }
 
 static Prog makeProg(const std::string& dir, const std::string& name, bool hp, bool speech) {
     Prog p; p.name = name; p.speech = speech;
-    p.in = excerpt(dir + "/" + name + ".wav", 8);
+    p.in = excerpt(dir + "/" + name + ".wav", 8, hp ? -7 : -1);
     Scene flat; flat.hp = hp;
-    p.ref = render(p.in, paramsFor(flat, {}));
-    p.refLoud = loudness(p.ref.l, p.ref.r, kSkip);
-    const Stereo m = mono(p.ref); p.refMono = loudness(m.l, m.r, kSkip);
-    p.refA = analyse(p.ref);
-    p.targetHp = analyse(speakersToEars(p.in, 30)).iaccA;
-    p.targetSp = p.targetHp;
+    const Stereo ref = render(p.in, paramsFor(flat, {})), ears = heard(ref, hp);
+    p.refLoud = loudness(ears.l, ears.r, kSkip);
+    const Stereo m = mono(ref); p.refMono = loudness(m.l, m.r, kSkip);
+    p.refA = analyse(ears);
+    p.target = analyse(hp ? speakersToEars(p.in, 30) : surroundRoomToEars(p.in)).iaccA;
     return p;
 }
 
-enum class Goal { SpMatch, HpMatch, Speech, Movie };
+// C80 of the scene at the ears, on a centred click.
+static double clarityOf(const Scene& s, const Stage& g) {
+    const size_t length = (size_t)(kFs * 3.0), at = (size_t)kFs;
+    Stereo x{std::vector<float>(length), std::vector<float>(length)};
+    x.l[at] = x.r[at] = 0.3f;
+    const Stereo e = heard(render(x, paramsFor(s, g)), s.hp);
+    size_t first = 0; float best = 0;
+    for (size_t i = 0; i < length; ++i) if (const float v = std::max(std::abs(e.l[i]), std::abs(e.r[i])); v > best) { best = v; first = i; }
+    double early = 1e-20, late = 1e-20;
+    for (size_t i = 0; i < length; ++i) (i < first + (size_t)(0.08 * kFs) ? early : late) += (double)e.l[i] * e.l[i] + (double)e.r[i] * e.r[i];
+    return 10 * std::log10(early / late);
+}
+
+enum class Goal { SpMatch, SpImmerse, HpMatch, Speech, Movie };
 
 struct Spec {
-    std::string id; bool hp; Goal goal; bool nearField = false;
+    std::string id; bool hp; Goal goal;
     std::vector<std::string> progs, bed;          // bed: music under speech (speech/movie goals)
-    Scene scene; bool searchScene = false; bool searchSteering = false;
+    Scene scene; bool searchScene = false; double clarity = 0;   // C80 to keep, dB; 0 = any
 };
 
 struct Row { std::string prog; double loud, colour, colourRef, peak, mono, width, target, band; };
-struct Eval { bool ok = false; double score = -1e9, widthErr = 0, dbr = 0; std::vector<Row> rows; std::string why; };
+struct Eval { bool ok = false; double score = -1e9, widthErr = 0, dbr = 0, width = 0, clarity = 0; std::vector<Row> rows; std::string why; };
 
 class Tuner {
 public:
@@ -227,49 +262,42 @@ private:
         if (it != cache.end()) return it->second;
         std::vector<Base> v;
         for (auto& p : ps) {
-            const Stereo x = render(p.in, paramsFor(sc, {}));
-            Base b; b.a = analyse(x, spec_.hp); b.width = p.speech ? 0 : widthOf(x, spec_.hp);
-            b.loud = loudness(x.l, x.r, kSkip) - p.refLoud;
-            b.peak = peakDb(x, kSkip) + 6;
+            const Stereo x = render(p.in, paramsFor(sc, {})), ears = heard(x, spec_.hp);
+            Base b; b.a = analyse(ears, !p.speech); b.width = p.speech ? 0 : b.a.iaccA;
+            b.loud = loudness(ears.l, ears.r, kSkip) - p.refLoud;
+            b.peak = spec_.hp ? peakDb(x, kSkip) + 6 : 0;
             if (!spec_.hp) { const Stereo m = mono(x); b.mono = loudness(m.l, m.r, kSkip) - p.refMono; }
             v.push_back(b);
         }
         return cache[k] = v;
     }
 
-    double widthOf(const Stereo& x, bool hp) const {
-        if (hp) return analyse(x).iaccA;
-        return analyse(speakersToEars(x, 15)).iaccA;
-    }
-
-    double targetOf(const Prog& p, bool hp) const { return hp ? p.targetHp : p.targetSp; }
-
     Eval measure(const Scene& sc, const Stage& st) {
         Eval e; e.ok = true;
         const ChainParams cp = paramsFor(sc, st);
         auto& base = baseOf(sc, progs_, baseCache_);
-        double errSum = 0, errBase = 0; int nErr = 0;
+        double errSum = 0, errBase = 0, widthSum = 0; int nErr = 0;
         double speechGain = 0, bedGain = 0, musicGain = 0; int nS = 0, nB = 0, nM = 0;
         for (size_t k = 0; k < progs_.size(); ++k) {
             const Prog& p = progs_[k];
-            const Stereo x = render(p.in, cp);
-            const Analysis xa = analyse(x, spec_.hp);
+            const Stereo x = render(p.in, cp), ears = heard(x, spec_.hp);
+            const Analysis xa = analyse(ears, !p.speech);
             Row r{p.name};
-            r.loud = loudness(x.l, x.r, kSkip) - p.refLoud;
+            r.loud = loudness(ears.l, ears.r, kSkip) - p.refLoud;
             r.colour = colourOf(xa, base[k].a);
             r.colourRef = colourOf(xa, p.refA);
             r.peak = peakDb(x, kSkip);
             r.mono = 0;
             if (!spec_.hp) { const Stereo m = mono(x); r.mono = loudness(m.l, m.r, kSkip) - p.refMono; }
-            r.target = targetOf(p, spec_.hp);
+            r.target = p.target;
             r.band = xa.speech - base[k].a.speech;
             if (p.speech) {
                 r.width = 0;
                 speechGain += r.band; ++nS;
             } else {
                 musicGain += r.band; ++nM;
-                r.width = spec_.hp ? xa.iaccA : widthOf(x, false);
-                errSum += std::abs(r.width - r.target); ++nErr;
+                r.width = xa.iaccA;
+                errSum += std::abs(r.width - r.target); widthSum += r.width; ++nErr;
                 errBase += std::abs(base[k].width - r.target);
             }
             // A searched scene may not colour the recording beyond what the
@@ -277,7 +305,7 @@ private:
             // is 5.1 dB and is left to the fixed presets).
             if (spec_.searchScene && r.colourRef > 4.0) { e.ok = false; e.why += " colourRef(" + p.name + ")"; }
             const double colourLimit = p.speech ? 2.0 : (spec_.goal == Goal::Speech ? 6.0 : 3.0);
-            r.peak += 6;   // as for a master peaking at -1 dBFS
+            r.peak = spec_.hp ? r.peak + 6 : 0;   // as for a master peaking at -1 dBFS
             // What the stage settings add on top of the scene.
             if (std::abs(r.loud - base[k].loud) > 1.0) { e.ok = false; e.why += " level(" + p.name + ")"; }
             if (r.peak - base[k].peak > 1.0) { e.ok = false; e.why += " peak(" + p.name + ")"; }
@@ -285,7 +313,7 @@ private:
             if (!spec_.hp && r.mono - base[k].mono < -1.0) { e.ok = false; e.why += " mono(" + p.name + ")"; }
             // A scene that is itself being chosen also answers to Reference.
             if (spec_.searchScene) {
-                if (std::abs(r.loud) > 1.5) { e.ok = false; e.why += " levelRef(" + p.name + ")"; }
+                if (r.loud > 1.5 || r.loud < (spec_.hp ? -1.5 : -2.5)) { e.ok = false; e.why += " levelRef(" + p.name + ")"; }
                 if (r.peak > 1.0) { e.ok = false; e.why += " peakRef(" + p.name + ")"; }
                 if (!spec_.hp && r.mono < -1.0) { e.ok = false; e.why += " monoRef(" + p.name + ")"; }
             }
@@ -294,22 +322,28 @@ private:
         if (!bed_.empty()) {
             auto& bedBase = baseOf(sc, bed_, bedCache_);
             for (size_t k = 0; k < bed_.size(); ++k) {
-                const Stereo x = render(bed_[k].in, cp);
-                bedGain += analyse(x, false).speech - bedBase[k].a.speech; ++nB;
-                const double loud = loudness(x.l, x.r, kSkip) - bed_[k].refLoud;
+                const Stereo x = render(bed_[k].in, cp), ears = heard(x, spec_.hp);
+                bedGain += analyse(ears, false).speech - bedBase[k].a.speech; ++nB;
+                const double loud = loudness(ears.l, ears.r, kSkip) - bed_[k].refLoud;
                 if (std::abs(loud - bedBase[k].loud) > 1.0) { e.ok = false; e.why += " level(" + bed_[k].name + ")"; }
-                if (peakDb(x, kSkip) + 6 - bedBase[k].peak > 1.0) { e.ok = false; e.why += " peak(" + bed_[k].name + ")"; }
+                if (spec_.hp && peakDb(x, kSkip) + 6 - bedBase[k].peak > 1.0) { e.ok = false; e.why += " peak(" + bed_[k].name + ")"; }
                 if (!spec_.hp) {
                     const Stereo m = mono(x);
                     if (loudness(m.l, m.r, kSkip) - bed_[k].refMono - bedBase[k].mono < -1.0) { e.ok = false; e.why += " mono(" + bed_[k].name + ")"; }
                 }
             }
         }
+        if (spec_.clarity > 0) {
+            e.clarity = clarityOf(sc, st);
+            if (e.clarity < spec_.clarity) { e.ok = false; e.why += " clarity"; }
+        }
+        e.width = nErr ? widthSum / nErr : 0;
         e.widthErr = nErr ? errSum / nErr : 0;
         const double widthErrBase = nErr ? errBase / nErr : 0;
         e.dbr = (nS ? speechGain / nS : 0) - (nB ? bedGain / nB : (nM ? musicGain / nM : 0));
         switch (spec_.goal) {
         case Goal::SpMatch: case Goal::HpMatch: e.score = -e.widthErr; break;
+        case Goal::SpImmerse: e.score = -e.width; break;
         case Goal::Speech: e.score = e.dbr; break;
         case Goal::Movie:
             e.score = e.dbr;
@@ -343,12 +377,12 @@ static bool better(const Eval& a, double ea, const Eval& b, double eb) {
 int main(int argc, char** argv) {
     if (argc < 3) return 64;
     const std::string dir = argv[1];
-    const std::vector<std::string> generalMusic = {"pop1", "cand1", "rock1", "hiphop1", "edm1", "jazz1", "shosta", "folk1"};
+    const std::vector<std::string> generalMusic = {"pop1", "cand1", "rock1", "hiphop1", "edm1", "jazz1", "classical1", "folk1"};
     const std::vector<std::string> speechProgs = {"speech1", "speech2"};
     const std::vector<std::string> speechBed = {"pop1", "orch1"};
     std::map<std::string, std::vector<std::string>> genre = {
         {"pop", {"pop1", "pop2"}}, {"ballad", {"cand1", "cand3"}}, {"rock", {"rock1", "rock2"}}, {"hiphop", {"hiphop1", "hiphop2"}},
-        {"electronic", {"edm1", "edm2"}}, {"jazz", {"jazz1", "jazz2"}}, {"classical", {"shosta", "classical1"}}, {"acoustic", {"folk1", "folk2"}},
+        {"electronic", {"edm1", "edm2"}}, {"jazz", {"jazz1", "jazz2"}}, {"classical", {"orch1", "classical1"}}, {"acoustic", {"folk1", "folk2"}},
     };
     auto sc = [](bool hp, int surround, int room, double amount, double cw = 100, double depth = 50) {
         Scene s; s.hp = hp; s.surround = surround; s.room = room; s.amount = amount; s.cw = cw; s.depth = depth; return s;
@@ -357,40 +391,42 @@ int main(int argc, char** argv) {
     // identity); their stage values are measured here. Genre presets measure
     // the scene too.
     std::vector<Spec> specs = {
-        {"sp-reference", false, Goal::SpMatch, false, {}, {}, sc(false, 0, 0, 50)},
-        {"sp-voice", false, Goal::Speech, false, speechProgs, speechBed, sc(false, 0, 0, 50)},
-        {"sp-podcast", false, Goal::Speech, false, speechProgs, speechBed, sc(false, 0, 1, 100)},
-        {"sp-meeting", false, Goal::Speech, false, speechProgs, speechBed, sc(false, 0, 2, 50)},
-        {"sp-living", false, Goal::SpMatch, false, generalMusic, {}, sc(false, 0, 2, 50)},
-        {"sp-studio", false, Goal::SpMatch, false, generalMusic, {}, sc(false, 0, 1, 100)},
-        {"sp-lounge", false, Goal::SpMatch, false, generalMusic, {}, sc(false, 0, 2, 80)},
-        {"sp-ambience", false, Goal::SpMatch, false, generalMusic, {}, sc(false, 1, 0, 50)},
-        {"sp-chamber", false, Goal::SpMatch, false, generalMusic, {}, sc(false, 0, 3, 40)},
-        {"sp-concert", false, Goal::SpMatch, false, generalMusic, {}, sc(false, 0, 3, 70)},
-        {"sp-gaming", false, Goal::SpMatch, true, generalMusic, {}, sc(false, 2, 1, 100)},
-        {"sp-hometheater", false, Goal::Movie, false, {"orch1", "orch2", "speech1"}, {}, sc(false, 2, 2, 65)},
-        {"sp-widestage", false, Goal::SpMatch, true, generalMusic, {}, sc(false, 2, 0, 50)},
-        {"sp-cinema", false, Goal::Movie, false, {"orch1", "orch2", "speech1"}, {}, sc(false, 2, 3, 40)},
-        {"sp-tvshow", false, Goal::Speech, false, speechProgs, speechBed, sc(false, 1, 0, 50)},
-        {"hp-reference", true, Goal::HpMatch, false, {}, {}, sc(true, 0, 0, 50)},
-        {"hp-voice", true, Goal::Speech, false, speechProgs, speechBed, sc(true, 0, 0, 50)},
-        {"hp-podcast", true, Goal::Speech, false, speechProgs, speechBed, sc(true, 0, 1, 50)},
-        {"hp-living", true, Goal::HpMatch, false, generalMusic, {}, sc(true, 0, 2, 40)},
-        {"hp-ambience", true, Goal::HpMatch, false, generalMusic, {}, sc(true, 1, 0, 50)},
-        {"hp-studio", true, Goal::HpMatch, false, generalMusic, {}, sc(true, 0, 1, 80)},
-        {"hp-lounge", true, Goal::HpMatch, false, generalMusic, {}, sc(true, 0, 2, 60)},
-        {"hp-concert", true, Goal::HpMatch, false, generalMusic, {}, sc(true, 0, 3, 35)},
-        {"hp-surroundmusic", true, Goal::HpMatch, false, generalMusic, {}, sc(true, 2, 0, 50), false, true},
-        {"hp-orchestra", true, Goal::HpMatch, false, {"shosta", "orch1", "orch2"}, {}, sc(true, 2, 3, 50), false, true},
-        {"hp-hometheater", true, Goal::Movie, false, {"orch1", "orch2", "speech1"}, {}, sc(true, 2, 1, 50), false, true},
-        {"hp-cinema71", true, Goal::Movie, false, {"orch1", "orch2", "speech1"}, {}, sc(true, 3, 0, 50), false, true},
-        {"hp-living71", true, Goal::HpMatch, false, generalMusic, {}, sc(true, 3, 2, 40), false, true},
-        {"hp-gaming71", true, Goal::HpMatch, false, generalMusic, {}, sc(true, 3, 1, 40, 100, 80), false, true},
-        {"hp-dialogue51", true, Goal::Speech, false, speechProgs, speechBed, sc(true, 2, 0, 50), false, true},
+        {"sp-reference", false, Goal::SpMatch, {}, {}, sc(false, 0, 0, 50)},
+        {"sp-voice", false, Goal::Speech, speechProgs, speechBed, sc(false, 0, 0, 50)},
+        {"sp-podcast", false, Goal::Speech, speechProgs, speechBed, sc(false, 0, 1, 100)},
+        {"sp-meeting", false, Goal::Speech, speechProgs, speechBed, sc(false, 0, 2, 50)},
+        {"sp-living", false, Goal::SpMatch, generalMusic, {}, sc(false, 0, 2, 50)},
+        {"sp-studio", false, Goal::SpMatch, generalMusic, {}, sc(false, 0, 1, 100)},
+        {"sp-lounge", false, Goal::SpMatch, generalMusic, {}, sc(false, 0, 2, 80)},
+        {"sp-ambience", false, Goal::SpImmerse, generalMusic, {}, sc(false, 1, 0, 50)},
+        {"sp-chamber", false, Goal::SpMatch, generalMusic, {}, sc(false, 0, 3, 40)},
+        {"sp-concert", false, Goal::SpMatch, generalMusic, {}, sc(false, 0, 3, 70)},
+        {"sp-gaming", false, Goal::SpImmerse, generalMusic, {}, sc(false, 3, 1, 100)},
+        {"sp-hometheater", false, Goal::Movie, {"orch1", "orch2", "speech1"}, {}, sc(false, 3, 2, 65)},
+        {"sp-widestage", false, Goal::SpImmerse, generalMusic, {}, sc(false, 2, 0, 50)},
+        {"sp-cinema", false, Goal::Movie, {"orch1", "orch2", "speech1"}, {}, sc(false, 3, 3, 40)},
+        {"sp-tvshow", false, Goal::Speech, speechProgs, speechBed, sc(false, 1, 0, 50)},
+        {"hp-reference", true, Goal::HpMatch, {}, {}, sc(true, 0, 0, 50)},
+        {"hp-voice", true, Goal::Speech, speechProgs, speechBed, sc(true, 0, 0, 50)},
+        {"hp-podcast", true, Goal::Speech, speechProgs, speechBed, sc(true, 0, 1, 50)},
+        {"hp-living", true, Goal::HpMatch, generalMusic, {}, sc(true, 0, 2, 40)},
+        {"hp-ambience", true, Goal::HpMatch, generalMusic, {}, sc(true, 1, 0, 50)},
+        {"hp-studio", true, Goal::HpMatch, generalMusic, {}, sc(true, 0, 1, 80)},
+        {"hp-lounge", true, Goal::HpMatch, generalMusic, {}, sc(true, 0, 2, 60)},
+        {"hp-concert", true, Goal::HpMatch, generalMusic, {}, sc(true, 0, 3, 35)},
+        {"hp-surroundmusic", true, Goal::HpMatch, generalMusic, {}, sc(true, 2, 0, 50)},
+        {"hp-orchestra", true, Goal::HpMatch, {"orch1", "orch2"}, {}, sc(true, 2, 3, 50)},
+        {"hp-hometheater", true, Goal::Movie, {"orch1", "orch2", "speech1"}, {}, sc(true, 2, 1, 50)},
+        {"hp-cinema71", true, Goal::Movie, {"orch1", "orch2", "speech1"}, {}, sc(true, 3, 0, 50)},
+        {"hp-living71", true, Goal::HpMatch, generalMusic, {}, sc(true, 3, 2, 40)},
+        {"hp-gaming71", true, Goal::HpMatch, generalMusic, {}, sc(true, 3, 1, 40, 100, 80)},
+        {"hp-dialogue51", true, Goal::Speech, speechProgs, speechBed, sc(true, 2, 0, 50)},
     };
+    const std::map<std::string, double> clarity = {{"pop", 20}, {"rock", 20}, {"hiphop", 20}, {"electronic", 20},
+        {"ballad", 16}, {"jazz", 16}, {"acoustic", 16}, {"classical", 13}};
     for (const auto& [g, progs] : genre) {
-        specs.push_back({"sp-" + g, false, Goal::SpMatch, false, progs, {}, sc(false, 0, 0, 50), true});
-        specs.push_back({"hp-" + g, true, Goal::HpMatch, false, progs, {}, sc(true, 0, 0, 50), true, false});
+        specs.push_back({"sp-" + g, false, Goal::SpImmerse, progs, {}, sc(false, 0, 0, 50), true, clarity.at(g)});
+        specs.push_back({"hp-" + g, true, Goal::HpMatch, progs, {}, sc(true, 0, 0, 50), true});
     }
 
     for (int a = 2; a < argc; ++a) {
@@ -412,8 +448,7 @@ int main(int argc, char** argv) {
         //    or each room at four levels.
         if (spec.searchScene) {
             Eval best; double bestEffort = 0; bool have = false;
-            const int maxSurround = spec.hp ? 3 : 2;
-            for (int s = 0; s <= maxSurround; ++s)
+            for (int s = 0; s <= 3; ++s)
                 for (int room = 0; room <= 3; ++room)
                     for (double amount : room ? std::vector<double>{25, 50, 75, 100} : std::vector<double>{50}) {
                         Scene c = scene; c.surround = s; c.room = room; c.amount = amount;
@@ -423,14 +458,15 @@ int main(int argc, char** argv) {
                     }
         }
         // 2. Stage (and upmix steering on headphone layouts), coordinate descent.
-        const std::vector<double> widths = {-200, -160, -120, -80, -60, -40, -20, 0, 20, 40, 60, 80, 120};
+        const std::vector<double> widths = {-160, -120, -80, -40, -20, 0, 20, 40, 60, 80, 120};
         const std::vector<double> levels = {0, 10, 20, 30, 40, 60, 80};
         const std::vector<double> crosses = {0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
         const std::vector<double> steer = {0, 25, 50, 75, 100};
         // The engine zeroes headphone crossfeed under an upmix (measured: no
         // difference), so it is not searched there.
-        const bool crossRenders = !(spec.hp && scene.surround >= 2);
-        const bool steering = spec.hp && scene.surround >= 2;
+        // On speakers 3D already has everything beside the listener.
+        const bool crossRenders = scene.surround < (spec.hp ? 2 : 3);
+        const bool steering = scene.surround >= 2;
         for (int pass = 0; pass < 3; ++pass) {
             bool moved = false;
             auto sweep = [&](const std::vector<double>& values, std::function<void(Scene&, Stage&, double)> set, std::function<double(const Scene&, const Stage&)> get) {
@@ -456,9 +492,9 @@ int main(int argc, char** argv) {
         }
         const Eval e = t.eval(scene, stage);
         const Eval base = t.eval(scene, Stage{});
-        std::printf("RESULT %s surround=%d room=%d amount=%g cw=%g depth=%g width=%g center=%g damping=%g cross=%g ok=%d score=%.4f base=%.4f widthErr=%.4f dbr=%+.2f evals=%zu%s\n",
+        std::printf("RESULT %s surround=%d room=%d amount=%g cw=%g depth=%g width=%g center=%g damping=%g cross=%g ok=%d score=%.4f base=%.4f widthErr=%.4f dbr=%+.2f clarity=%.1f evals=%zu%s\n",
                     spec.id.c_str(), scene.surround, scene.room, scene.amount, scene.cw, scene.depth, stage.width, stage.center, stage.damping, stage.cross,
-                    e.ok, e.score, base.score, e.widthErr, e.dbr, t.evaluations(), e.ok ? "" : (" why:" + e.why).c_str());
+                    e.ok, e.score, base.score, e.widthErr, e.dbr, e.clarity, t.evaluations(), e.ok ? "" : (" why:" + e.why).c_str());
         for (const Row& r : e.rows)
             std::printf("  %-10s level %+5.2f colour %4.1f (vs Reference %4.1f) peak %+5.1f mono %+5.2f width %.3f target %.3f band %+5.2f\n",
                         r.prog.c_str(), r.loud, r.colour, r.colourRef, r.peak, r.mono, r.width, r.target, r.band);

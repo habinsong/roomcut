@@ -370,6 +370,26 @@ int audioFormat(AudioDeviceID device, AudioFormat* out) {
     return 0;
 }
 
+OutputKind outputKind(AudioDeviceID device) {
+    if (device == kAudioObjectUnknown) return OutputKind::Unknown;
+    UInt32 source = 0, terminal = 0;
+    if (audioObjectNumericProperty(device, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput, &source)) {
+        if (source == 'hdpn') return OutputKind::Headphone;
+        if (source == 'ispk' || source == 'espk') return OutputKind::Speaker;
+    }
+    const AudioStreamID stream = firstOutputStream(device);
+    if (stream == kAudioObjectUnknown
+        || !audioObjectNumericProperty(stream, kAudioStreamPropertyTerminalType, kAudioObjectPropertyScopeGlobal, &terminal))
+        return OutputKind::Unknown;
+    // Drivers report either CoreAudio's constants or USB terminal types.
+    switch (terminal) {
+    case kAudioStreamTerminalTypeHeadphones: case 0x0302: case 0x0402: return OutputKind::Headphone;
+    case kAudioStreamTerminalTypeSpeaker: case kAudioStreamTerminalTypeHDMI: case kAudioStreamTerminalTypeDisplayPort:
+    case 0x0301: case 0x0304: case 0x0305: case 0x0306: return OutputKind::Speaker;
+    default: return OutputKind::Unknown;
+    }
+}
+
 int formatOptions(AudioDeviceID device, std::vector<FormatOption>& pairs) {
     if (device == kAudioObjectUnknown) return -1;
     const AudioStreamID stream = firstOutputStream(device);

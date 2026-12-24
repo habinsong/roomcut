@@ -208,11 +208,46 @@ target_include_directories(test_surround_modes PRIVATE ${CMAKE_SOURCE_DIR}/core/
 target_compile_options(test_surround_modes PRIVATE -Wall -Wextra)
 add_test(NAME surround_modes COMMAND test_surround_modes)
 
-# DSP: crosstalk cancellation on the difference signal.
-add_executable(test_side_canceller ${CMAKE_SOURCE_DIR}/core/tests/test_side_canceller.cpp)
-target_include_directories(test_side_canceller PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp)
-target_compile_options(test_side_canceller PRIVATE -Wall -Wextra)
-add_test(NAME side_canceller COMMAND test_side_canceller)
+# The speaker stage: the mix taken apart, and its parts placed around the listener.
+add_executable(test_scene_splitter ${CMAKE_SOURCE_DIR}/core/tests/test_scene_splitter.cpp)
+target_include_directories(test_scene_splitter PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp)
+target_compile_options(test_scene_splitter PRIVATE -Wall -Wextra)
+add_test(NAME scene_splitter COMMAND test_scene_splitter)
+
+add_executable(test_speaker_stage ${CMAKE_SOURCE_DIR}/core/tests/test_speaker_stage.cpp)
+target_include_directories(test_speaker_stage PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp ${CMAKE_SOURCE_DIR}/core/tests)
+target_compile_options(test_speaker_stage PRIVATE -Wall -Wextra)
+add_test(NAME speaker_stage COMMAND test_speaker_stage)
+
+add_executable(test_speaker_chain ${CMAKE_SOURCE_DIR}/core/tests/test_speaker_chain.cpp)
+target_include_directories(test_speaker_chain PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp ${CMAKE_SOURCE_DIR}/core/tests)
+target_compile_options(test_speaker_chain PRIVATE -Wall -Wextra)
+add_test(NAME speaker_chain COMMAND test_speaker_chain)
+
+add_executable(test_auto_surround ${CMAKE_SOURCE_DIR}/core/tests/test_auto_surround.cpp)
+target_include_directories(test_auto_surround PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp)
+target_compile_options(test_auto_surround PRIVATE -Wall -Wextra)
+add_test(NAME auto_surround COMMAND test_auto_surround)
+add_executable(test_sample_rates ${CMAKE_SOURCE_DIR}/core/tests/test_sample_rates.cpp)
+target_include_directories(test_sample_rates PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp)
+target_compile_options(test_sample_rates PRIVATE -Wall -Wextra)
+add_test(NAME sample_rates COMMAND test_sample_rates)
+
+# DSP: low-volume loudness compensation.
+add_executable(test_loudness_contour ${CMAKE_SOURCE_DIR}/core/tests/test_loudness_contour.cpp)
+target_include_directories(test_loudness_contour PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp)
+target_compile_options(test_loudness_contour PRIVATE -Wall -Wextra)
+add_test(NAME loudness_contour COMMAND test_loudness_contour)
+
+add_executable(test_linear_phase ${CMAKE_SOURCE_DIR}/core/tests/test_linear_phase.cpp)
+target_include_directories(test_linear_phase PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp)
+target_compile_options(test_linear_phase PRIVATE -Wall -Wextra)
+add_test(NAME linear_phase COMMAND test_linear_phase)
+
+add_executable(test_track_gain ${CMAKE_SOURCE_DIR}/core/tests/test_track_gain.cpp)
+target_include_directories(test_track_gain PRIVATE ${CMAKE_SOURCE_DIR}/core/dsp)
+target_compile_options(test_track_gain PRIVATE -Wall -Wextra)
+add_test(NAME track_gain COMMAND test_track_gain)
 
 # DSP: every combination of surround, head tracking, room and bypass.
 add_executable(test_spatial_matrix ${CMAKE_SOURCE_DIR}/core/tests/test_spatial_matrix.cpp)
@@ -445,7 +480,7 @@ add_executable(test_engine_state
   ${CMAKE_SOURCE_DIR}/engine/src/EngineStateStore.cpp)
 target_include_directories(test_engine_state PRIVATE
   ${CMAKE_SOURCE_DIR}/engine/include ${CMAKE_SOURCE_DIR}/core)
-target_link_libraries(test_engine_state PRIVATE Threads::Threads)
+target_link_libraries(test_engine_state PRIVATE roomcut_protocol Threads::Threads)
 target_compile_options(test_engine_state PRIVATE -Wall -Wextra)
 add_test(NAME engine_state COMMAND test_engine_state)
 set_tests_properties(engine_state PROPERTIES TIMEOUT 20)

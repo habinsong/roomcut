@@ -39,6 +39,10 @@
 #define ROOMCUT_CAP_UPMIX          0x00000200u /* surroundType/center+surroundDepth on the wire */
 #define ROOMCUT_CAP_BED_RENDERER   0x00000400u /* bedRenderer on the wire + bed renderer status */
 #define ROOMCUT_CAP_SUSPEND_SPATIAL 0x00000800u /* SUSPEND_SPATIAL */
+#define ROOMCUT_CAP_SPEAKER_STAGE  0x00001000u /* SET_SPEAKER_ANGLE; surroundType 3 on speakers, 4 on both */
+#define ROOMCUT_CAP_LOUDNESS       0x00002000u /* SET_LOUDNESS */
+#define ROOMCUT_CAP_LINEAR_PHASE   0x00004000u /* SET_LINEAR_PHASE */
+#define ROOMCUT_CAP_TRACK_GAIN     0x00008000u /* SET_TRACK_GAIN */
 
 /* Driver → engine: request the handoff. Sent to the engine's service port;
  * header.msgh_local_port carries a reply send-once right. */
@@ -263,7 +267,7 @@ typedef struct {
     double            centerFocus;
     double            crossfeed;
     double            roomReduce;
-    double            spatialMode;  /* 0 = speaker (XTC), 1 = headphone (crossfeed) */
+    double            spatialMode;  /* 0 = speaker, 1 = headphone, 2 / 3 = with Ambience */
     RoomcutParamBand  parametric[ROOMCUT_PARAM_BANDS];
     /* Dynamics (ROOMCUT_CAP_DYNAMICS), appended at the end so a version-skewed
      * peer still parses the fields above: a short message from an older sender
@@ -278,9 +282,9 @@ typedef struct {
     double            roomAmount;  /* 0..100, 50 = the room's reference level */
     /* Virtual 5.1/7.1 upmix (ROOMCUT_CAP_UPMIX), appended for the same reason:
      * an older sender leaves all three at 0, which reads as "no upmix". */
-    double            surroundType;     /* 0 = off, 2 = virtual 5.1, 3 = virtual 7.1 */
-    double            centerWidth;    /* -12..+6 */
-    double            surroundDepth;  /* -12..+6 */
+    double            surroundType;     /* 0 = off; headphones 2 = 5.1, 3 = 7.1; speakers 2 = Wide, 3 = 3D; both 4 = Auto */
+    double            centerWidth;    /* 0..100 */
+    double            surroundDepth;  /* 0..100 */
     /* Headphone bed renderer (ROOMCUT_CAP_BED_RENDERER), appended: an older
      * sender leaves it 0, which is the default — the system renderer. */
     double            bedRenderer;    /* 0 = system (AUSpatialMixer) where attached, 1 = built-in */
@@ -294,6 +298,60 @@ typedef struct {
     uint32_t          msgType;   /* ROOMCUT_MSG_SUSPEND_SPATIAL */
     uint32_t          seconds;   /* 0..60 */
 } RoomcutSuspendSpatialRequest;
+
+/* The angle between the two speakers as the listener sees them. A property of
+ * the desk rather than of the sound, so it is no part of the parameters: no
+ * preset, undo step or A/B side carries it. The engine keeps the last one. */
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t          msgType;   /* ROOMCUT_MSG_SET_SPEAKER_ANGLE */
+    uint32_t          _pad0;
+    double            degrees;
+} RoomcutSetSpeakerAngleRequest;
+
+/* Loudness compensation (core/dsp/LoudnessContour.hpp). `reference` is the
+ * volume scalar at which nothing is compensated. Like the speaker angle, no part
+ * of the parameters. */
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t          msgType;   /* ROOMCUT_MSG_SET_LOUDNESS */
+    uint32_t          on;        /* 0 or 1 */
+    double            reference; /* 0.1..1 */
+} RoomcutSetLoudnessRequest;
+
+/* core/dsp/LinearPhaseEQ.hpp. No part of the parameters. */
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t          msgType;   /* ROOMCUT_MSG_SET_LINEAR_PHASE */
+    uint32_t          on;        /* 0 or 1 */
+} RoomcutSetLinearPhaseRequest;
+
+/* core/dsp/TrackGain.hpp. Sent on every change of track; the engine keeps `on`
+ * and `target`, the app what each track measured. No part of the parameters. */
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t          msgType;        /* ROOMCUT_MSG_SET_TRACK_GAIN */
+    uint32_t          on;             /* 0 or 1 */
+    double            target;         /* LUFS */
+    uint64_t          track;          /* any id; 0 = nothing the app knows of */
+    uint64_t          album;          /* any id; 0 = the track is on its own */
+    double            expected;       /* LUFS, of the track or its album's loudest */
+    double            expectedPeakDb;
+    uint32_t          basis;          /* TrackGainSettings::Basis */
+    uint32_t          _pad0;
+} RoomcutSetTrackGainRequest;
+
+/* The level of the track in use until this request. */
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t          msgType;   /* ROOMCUT_MSG_SET_TRACK_GAIN */
+    uint32_t          status;
+    uint64_t          track;
+    uint64_t          album;
+    double            loudness;  /* LUFS, integrated */
+    double            peakDb;
+    double            seconds;   /* measured; 0 = nothing yet */
+} RoomcutTrackGainReply;
 
 /* Live head orientation from the listener's headphones. Unlike every other
  * SET_*, this is not a preset value: it arrives tens of times a second and is
@@ -381,6 +439,20 @@ typedef struct {
     uint32_t          _pad2;
     char              unusableOutputUIDs[ROOMCUT_UNUSABLE_OUTPUTS_MAX][ROOMCUT_DEVICE_UID_MAX];
     char              checkingOutputUID[ROOMCUT_DEVICE_UID_MAX]; /* "" when no check runs */
+    /* The speaker angle in use (ROOMCUT_CAP_SPEAKER_STAGE), degrees, appended;
+     * 0 from an older engine. */
+    double            speakerAngle;
+    /* Loudness compensation (ROOMCUT_CAP_LOUDNESS), appended together. */
+    double            loudnessReference;    /* volume scalar */
+    uint32_t          loudnessOn;
+    float             loudnessDepthDb;      /* below the reference right now */
+    /* ROOMCUT_CAP_LINEAR_PHASE, ROOMCUT_CAP_TRACK_GAIN, appended together. */
+    double            trackGainTarget;      /* LUFS */
+    uint64_t          trackGainTrack;       /* as last sent */
+    uint32_t          trackGainOn;
+    float             trackGainDb;          /* applied right now */
+    uint32_t          linearPhase;
+    uint32_t          _pad3;
 } RoomcutStateReply;
 
 typedef struct {
@@ -542,6 +614,11 @@ typedef union {
     RoomcutSetBypassRequest setBypass;
     RoomcutSetKeepDefaultRequest setKeepDefault;
     RoomcutSetVolumeBoostRequest setVolumeBoost;
+    RoomcutSetSpeakerAngleRequest setSpeakerAngle;
+    RoomcutSetLoudnessRequest setLoudness;
+    RoomcutSetLinearPhaseRequest setLinearPhase;
+    RoomcutSetTrackGainRequest setTrackGain;
+    RoomcutTrackGainReply   trackGainReply;
     RoomcutSetParamsRequest setParams;
     RoomcutSetHeadPoseRequest setHeadPose;
     RoomcutProbeChannelRequest probeChannel;

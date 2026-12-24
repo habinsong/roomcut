@@ -1,4 +1,7 @@
 #include "EngineState.hpp"
+#include "dsp/DSPChain.hpp"
+#include "dsp/TrackGain.hpp"
+#include "roomcut_volume.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -22,6 +25,27 @@ void capturePersistentSound(PersistentState& state, const ChainParams& params, c
 double clampVolumeBoost(double boost) {
     if (!std::isfinite(boost)) return 1.0;
     return std::min(2.0, std::max(1.0, boost));
+}
+
+double clampSpeakerAngle(double degrees) {
+    if (!std::isfinite(degrees) || degrees <= 0.0) return DSPChain::kDefaultSpeakerAngle;
+    return std::clamp(degrees, DSPChain::kMinSpeakerAngle, DSPChain::kMaxSpeakerAngle);
+}
+
+double clampLoudnessReference(double scalar) {
+    if (!std::isfinite(scalar) || scalar <= 0.0) return 1.0;
+    return std::clamp(scalar, 0.1, 1.0);
+}
+
+double clampTrackGainTarget(double lufs) {
+    if (!std::isfinite(lufs) || lufs >= 0.0) return TrackGainSettings{}.target;
+    return std::clamp(lufs, TrackGain::kMinTarget, TrackGain::kMaxTarget);
+}
+
+double loudnessDepthDb(bool on, double referenceScalar, double attenuationDb) {
+    if (!on || !std::isfinite(attenuationDb)) return 0.0;
+    const double reference = -roomcut_volume_scalar_to_db((float)clampLoudnessReference(referenceScalar));
+    return std::clamp(attenuationDb - reference, 0.0, LoudnessContour::kMaxDepthDb);
 }
 
 std::string serializeParamsLine(const ChainParams& params) {

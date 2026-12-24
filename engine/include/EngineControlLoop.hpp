@@ -346,6 +346,10 @@ private:
             case ROOMCUT_MSG_PROBE_CHANNEL:    onProbeChannel(rx); break;
             case ROOMCUT_MSG_SUSPEND_SPATIAL:  onSuspendSpatial(rx); break;
             case ROOMCUT_MSG_SET_VOLUME_BOOST: onSetVolumeBoost(rx); break;
+            case ROOMCUT_MSG_SET_SPEAKER_ANGLE: onSetSpeakerAngle(rx); break;
+            case ROOMCUT_MSG_SET_LOUDNESS: onSetLoudness(rx); break;
+            case ROOMCUT_MSG_SET_LINEAR_PHASE: onSetLinearPhase(rx); break;
+            case ROOMCUT_MSG_SET_TRACK_GAIN: onSetTrackGain(rx); break;
             case ROOMCUT_MSG_GET_COMPARISON:   onGetComparison(rx); break;
             case ROOMCUT_MSG_STATE:            onState(rx); break;
             case ROOMCUT_MSG_GET_ANALYSIS:     onGetAnalysis(rx); break;
@@ -570,7 +574,7 @@ private:
             clockPpb = clockAdjustPpb(timing.actualRate, timing.nominalRate, ctx.pacer.slack(), cushion, ringSR);
             if (timing.nominalRate > 0)
                 latencyUs = static_cast<uint32_t>(std::llround(1.0e6 *
-                    ((double)cushion / ringSR + ctx.engineLatencyMs / 1000.0 + timing.latencyFrames / timing.nominalRate)));
+                    ((double)cushion / ringSR + ctx.engineLatencyMs.load(std::memory_order_relaxed) / 1000.0 + timing.latencyFrames / timing.nominalRate)));
         }
         const kern_return_t kr = heartbeatRespond(hreq, static_cast<uint32_t>(coarse), hbRates, hbRateCount,
                                                   clockPpb, latencyUs);
@@ -756,6 +760,83 @@ private:
         }
     }
 
+    void onSetSpeakerAngle(RxBuffer& rx) {
+        const RoomcutSetSpeakerAngleRequest& areq = rx.control.setSpeakerAngle;
+        const double degrees = clampSpeakerAngle(areq.degrees);
+        ctx.speakerAngle.store((float)degrees, std::memory_order_relaxed);
+        if (pstate.speakerAngle != degrees) {
+            pstate.speakerAngle = degrees;
+            stateStore.save(pstate);
+        }
+        const kern_return_t kr = controlReplyAck(areq.header, ROOMCUT_MSG_SET_SPEAKER_ANGLE, 0);
+        if (kr != KERN_SUCCESS) {
+            std::fprintf(stderr, "[engine] speaker angle ack failed: %d\n", kr);
+        }
+    }
+
+    void onSetLoudness(RxBuffer& rx) {
+        const RoomcutSetLoudnessRequest& lreq = rx.control.setLoudness;
+        const bool on = lreq.on != 0;
+        const double reference = clampLoudnessReference(lreq.reference);
+        ctx.loudnessReference.store((float)reference, std::memory_order_relaxed);
+        ctx.loudnessOn.store(on, std::memory_order_relaxed);
+        if (pstate.loudness != on || pstate.loudnessReference != reference) {
+            pstate.loudness = on;
+            pstate.loudnessReference = reference;
+            stateStore.save(pstate);
+        }
+        const kern_return_t kr = controlReplyAck(lreq.header, ROOMCUT_MSG_SET_LOUDNESS, 0);
+        if (kr != KERN_SUCCESS) {
+            std::fprintf(stderr, "[engine] loudness ack failed: %d\n", kr);
+        }
+    }
+
+    void onSetLinearPhase(RxBuffer& rx) {
+        const RoomcutSetLinearPhaseRequest& lreq = rx.control.setLinearPhase;
+        const bool on = lreq.on != 0;
+        ctx.linearPhase.store(on, std::memory_order_relaxed);
+        if (pstate.linearPhase != on) {
+            pstate.linearPhase = on;
+            stateStore.save(pstate);
+        }
+        const kern_return_t kr = controlReplyAck(lreq.header, ROOMCUT_MSG_SET_LINEAR_PHASE, 0);
+        if (kr != KERN_SUCCESS) {
+            std::fprintf(stderr, "[engine] linear phase ack failed: %d\n", kr);
+        }
+    }
+
+    void onSetTrackGain(RxBuffer& rx) {
+        const RoomcutSetTrackGainRequest& greq = rx.control.setTrackGain;
+        RoomcutTrackGainReply reply;
+        std::memset(&reply, 0, sizeof(reply));
+        ctx.trackLevels.readLatest(trackLevel);
+        reply.track = trackLevel.track;
+        reply.album = trackLevel.album;
+        reply.loudness = trackLevel.loudness;
+        reply.peakDb = trackLevel.peakDb;
+        reply.seconds = trackLevel.seconds;
+
+        TrackGainSettings next;
+        next.on = greq.on != 0;
+        next.target = clampTrackGainTarget(greq.target);
+        next.track = greq.track;
+        next.expected = std::clamp(greq.expected, ProgrammeLoudness::kSilence, 0.0);
+        next.expectedPeakDb = std::clamp(greq.expectedPeakDb, -120.0, 20.0);
+        next.album = greq.album;
+        next.basis = greq.basis;
+        ctx.trackGain = next;
+        ctx.trackSettings.publish(next);
+        if (pstate.trackGain != next.on || pstate.trackGainTarget != next.target) {
+            pstate.trackGain = next.on;
+            pstate.trackGainTarget = next.target;
+            stateStore.save(pstate);
+        }
+        const kern_return_t kr = controlReplyTrackGain(greq, reply);
+        if (kr != KERN_SUCCESS) {
+            std::fprintf(stderr, "[engine] track gain reply failed: %d\n", kr);
+        }
+    }
+
     void onGetComparison(RxBuffer& rx) {
         ctx.comparisonMeters.readLatest(ctx.comparisonSnapshot);
         const auto reply = makeComparisonReply(sound, ctx.comparisonSnapshot, output.running(),
@@ -778,7 +859,16 @@ private:
         if (snapshot.outputRunning) snapshot.outputDeviceUID = deviceUID(output.deviceID());
         snapshot.keepDefault = keepRoomcutDefault;
         snapshot.volumeBoost = ctx.volume.boost();
-        snapshot.engineLatencyMs = output.running() ? ctx.engineLatencyMs : 0.0;
+        snapshot.engineLatencyMs = output.running() ? ctx.engineLatencyMs.load(std::memory_order_relaxed) : 0.0;
+        snapshot.speakerAngle = ctx.speakerAngle.load(std::memory_order_relaxed);
+        snapshot.loudnessOn = ctx.loudnessOn.load(std::memory_order_relaxed);
+        snapshot.loudnessReference = ctx.loudnessReference.load(std::memory_order_relaxed);
+        snapshot.loudnessDepthDb = (float)ctx.currentLoudnessDepthDb();
+        snapshot.linearPhase = ctx.linearPhase.load(std::memory_order_relaxed);
+        snapshot.trackGainOn = ctx.trackGain.on;
+        snapshot.trackGainTarget = ctx.trackGain.target;
+        snapshot.trackGainTrack = ctx.trackGain.track;
+        snapshot.trackGainDb = output.running() ? ctx.trackGainDb.load(std::memory_order_relaxed) : 0.0f;
         snapshot.bedRendererAttached = output.running() && ctx.bedAttached;
         snapshot.unusableOutputUIDs = quarantine.benchedUIDs();
         snapshot.checkingOutputUID = wantedPick;
@@ -811,6 +901,7 @@ private:
     EngineSoundState&  sound;
     EngineStateStore&  stateStore;
     PersistentState&   pstate;
+    TrackLevel         trackLevel;   // last received
     const char* const  dumpPath;
     const mach_port_t  service;
 

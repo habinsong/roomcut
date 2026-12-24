@@ -114,6 +114,15 @@ int roomcutClientGetState(RoomcutClientState* out) {
         std::memcpy(out->unusableOutputUIDs[i], rep.unusableOutputUIDs[i], sizeof(out->unusableOutputUIDs[i]));
         out->unusableOutputUIDs[i][sizeof(out->unusableOutputUIDs[i]) - 1] = '\0';
     }
+    out->speakerAngle = rep.speakerAngle;
+    out->loudnessReference = rep.loudnessReference;
+    out->loudnessOn = rep.loudnessOn;
+    out->loudnessDepthDb = rep.loudnessDepthDb;
+    out->trackGainTarget = rep.trackGainTarget;
+    out->trackGainTrack = rep.trackGainTrack;
+    out->trackGainOn = rep.trackGainOn;
+    out->trackGainDb = rep.trackGainDb;
+    out->linearPhase = rep.linearPhase;
     std::memcpy(out->checkingOutputUID, rep.checkingOutputUID, sizeof(out->checkingOutputUID));
     out->checkingOutputUID[sizeof(out->checkingOutputUID) - 1] = '\0';
     return 0;
@@ -323,6 +332,10 @@ int roomcutClientOutputDeviceInfo(int index, char* uidOut, int uidCap,
     return 0;
 }
 
+int roomcutClientOutputKind(const char* uid) {
+    return static_cast<int>(devices::outputKind(devices::realOutput(uid)));
+}
+
 int roomcutClientAudioFormat(const char* uid, RoomcutClientAudioFormat* out) {
     if (out == nullptr) return -3;
     devices::AudioFormat format{};
@@ -502,6 +515,18 @@ int roomcutClientSetParams(double preampDb,
     });
 }
 
+int roomcutClientSetSpeakerAngle(double degrees) {
+    return withEngine([&](mach_port_t svc, uint32_t* status) {
+        return roomcut::controlSetSpeakerAngle(svc, degrees, kTimeoutMs, status);
+    });
+}
+
+int roomcutClientSetLoudness(int on, double reference) {
+    return withEngine([&](mach_port_t svc, uint32_t* status) {
+        return roomcut::controlSetLoudness(svc, on != 0, reference, kTimeoutMs, status);
+    });
+}
+
 int roomcutClientSetHeadPose(double yawDeg, int active) {
     return withEngine([&](mach_port_t svc, uint32_t* status) {
         return roomcut::controlSetHeadPose(svc, yawDeg, active != 0, kTimeoutMs, status);
@@ -547,6 +572,43 @@ int roomcutClientFitCorrection(const double* freqHz, const double* db, int count
     if (rmsBeforeDb != nullptr) *rmsBeforeDb = fit.rmsBeforeDb;
     if (rmsAfterDb != nullptr) *rmsAfterDb = fit.rmsAfterDb;
     return (int)fit.bandsUsed;
+}
+
+int roomcutClientSetLinearPhase(int on) {
+    return withEngine([&](mach_port_t svc, uint32_t* status) {
+        return roomcut::controlSetLinearPhase(svc, on != 0, kTimeoutMs, status);
+    });
+}
+
+int roomcutClientSetTrackGain(const RoomcutClientTrackGain* gain, RoomcutClientTrackLevel* outLevel) {
+    if (gain == nullptr) return -1;
+    RoomcutSetTrackGainRequest request{};
+    request.on = gain->on != 0;
+    request.target = gain->target;
+    request.track = gain->track;
+    request.expected = gain->expected;
+    request.expectedPeakDb = gain->expectedPeakDb;
+    request.album = gain->album;
+    request.basis = gain->basis;
+    RoomcutTrackGainReply reply{};
+    const int rc = withEngine([&](mach_port_t svc, uint32_t* status) {
+        const kern_return_t kr = roomcut::controlSetTrackGain(svc, request, kTimeoutMs, &reply);
+        if (kr == KERN_SUCCESS) *status = reply.status;
+        return kr;
+    });
+    if (rc == 0 && outLevel != nullptr) *outLevel = {reply.track, reply.album, reply.loudness, reply.peakDb, reply.seconds};
+    return rc;
+}
+
+int roomcutClientFilterResponse(const RoomcutClientParamBand* band, double sampleRate,
+                                const double* freqHz, double* outDb, int count) {
+    if (band == nullptr || freqHz == nullptr || outDb == nullptr || count < 0 || !(sampleRate > 0.0)) return -1;
+    const bool flat = band->type <= 2 && band->gainDb == 0.0;   // ParametricEQ passes it through
+    roomcut::Biquad filter;
+    if (!flat) filter.set(static_cast<roomcut::BiquadType>(std::min<uint32_t>(band->type, 5)), sampleRate,
+                          band->freqHz, band->gainDb, band->q);
+    for (int i = 0; i < count; ++i) outDb[i] = flat ? 0.0 : filter.magnitudeDbAt(freqHz[i], sampleRate);
+    return 0;
 }
 
 int roomcutClientFitFilters(const RoomcutClientParamBand* filters, int count, double sampleRate,

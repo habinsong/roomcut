@@ -72,6 +72,9 @@ int usage(const char* argv0) {
         "peq <type> <freqHz> <gainDb> <q> | "
         "headpose <yawDeg> [on|off] | "
         "suspend-spatial <seconds 0..60> | "
+        "speaker-angle <degrees between the speakers> | "
+        "loudness <on|off> [reference volume 0.1..1] | "
+        "linear-phase <on|off> | "
         "probe <C|L|R|Ls|Rs|Lb|Rb|stop> [seconds=0.5] [levelDb=-20] | "
         "device <uid|auto> | "
         "bypass on|off | keepdefault on|off | health\n",
@@ -143,7 +146,9 @@ int main(int argc, char** argv) {
                 "\"peak\":%.6f,\"frames\":%llu,\"underruns\":%llu,"
                 "\"outputDevice\":\"%s\",\"keepDefault\":%s,\"engineLatencyMs\":%.4f,"
                 "\"bedRenderer\":\"%s\",\"bedUnitRate\":%.1f,\"bedExternalGain\":%.4f,"
-                "\"bedPersonalizedHrtf\":%s,\"checkingOutput\":\"%s\",\"unusableOutputs\":[%s]}\n",
+                "\"bedPersonalizedHrtf\":%s,\"speakerAngle\":%.2f,"
+                "\"loudness\":%s,\"loudnessReference\":%.4f,\"loudnessDepthDb\":%.2f,"
+                "\"linearPhase\":%s,\"trackGain\":%s,\"trackGainTarget\":%.1f,\"trackGainDb\":%.2f,\"checkingOutput\":\"%s\",\"unusableOutputs\":[%s]}\n",
                 stateName(st.state), st.presetId, st.paramsRevision, st.capabilities,
                 volumeBoost,
                 st.manualBypass ? "true" : "false",
@@ -156,6 +161,8 @@ int main(int argc, char** argv) {
                 st.engineLatencyMs,
                 st.bedRenderer ? "system" : "builtin", (double)st.bedUnitRate,
                 (double)st.bedExternalGain, st.bedPersonalizedHrtf ? "true" : "false",
+                st.speakerAngle, st.loudnessOn ? "true" : "false", st.loudnessReference, (double)st.loudnessDepthDb,
+                st.linearPhase ? "true" : "false", st.trackGainOn ? "true" : "false", st.trackGainTarget, (double)st.trackGainDb,
                 st.checkingOutputUID, unusable.c_str());
         } else {
             std::printf("state:    %s\n", stateName(st.state));
@@ -180,6 +187,15 @@ int main(int argc, char** argv) {
             std::printf("output:   %s\n",
                         st.outputDeviceUID[0] ? st.outputDeviceUID : "(none)");
             std::printf("latency:  %.3f ms\n", st.engineLatencyMs);
+            if (st.speakerAngle > 0) std::printf("speakers: %.1f deg\n", st.speakerAngle);
+            if (st.capabilities & ROOMCUT_CAP_LOUDNESS)
+                std::printf("loudness: %s, reference %.0f%%, %.1f dB below it\n", st.loudnessOn ? "on" : "off",
+                            100.0 * st.loudnessReference, (double)st.loudnessDepthDb);
+            if (st.capabilities & ROOMCUT_CAP_LINEAR_PHASE)
+                std::printf("eq phase: %s\n", st.linearPhase ? "linear" : "minimum");
+            if (st.capabilities & ROOMCUT_CAP_TRACK_GAIN)
+                std::printf("track:    %s, target %.1f LUFS, %+.1f dB\n", st.trackGainOn ? "on" : "off",
+                            st.trackGainTarget, (double)st.trackGainDb);
             if (st.bedRenderer)
                 std::printf("bed:      AUSpatialMixer, units at %.0f Hz, rendering %.0f%% of the bed, personalized HRTF %s\n",
                             (double)st.bedUnitRate, 100.0 * (double)st.bedExternalGain,
@@ -416,6 +432,38 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "roomcutctl: params failed (%d)\n", kr);
         } else {
             std::printf("params -> custom\n");
+            rc = 0;
+        }
+    } else if (std::strcmp(cmd, "speaker-angle") == 0 && argc == 3) {
+        uint32_t status = 1;
+        const kern_return_t kr = controlSetSpeakerAngle(service, std::strtod(argv[2], nullptr), kTimeoutMs, &status);
+        if (kr != KERN_SUCCESS || status != 0) {
+            std::fprintf(stderr, "roomcutctl: speaker-angle failed (%d)\n", kr);
+        } else {
+            std::printf("speaker angle set\n");
+            rc = 0;
+        }
+    } else if (std::strcmp(cmd, "linear-phase") == 0 && argc == 3
+               && (std::strcmp(argv[2], "on") == 0 || std::strcmp(argv[2], "off") == 0)) {
+        uint32_t status = 1;
+        const kern_return_t kr = controlSetLinearPhase(service, std::strcmp(argv[2], "on") == 0, kTimeoutMs, &status);
+        if (kr != KERN_SUCCESS || status != 0) {
+            std::fprintf(stderr, "roomcutctl: linear-phase failed (%d)\n", kr);
+        } else {
+            std::printf("linear phase %s\n", argv[2]);
+            rc = 0;
+        }
+    } else if (std::strcmp(cmd, "loudness") == 0 && (argc == 3 || argc == 4)) {
+        const bool on = std::strcmp(argv[2], "on") == 0;
+        uint32_t status = 1;
+        kern_return_t kr = KERN_INVALID_ARGUMENT;
+        RoomcutStateReply st;
+        if ((on || std::strcmp(argv[2], "off") == 0) && (kr = controlGetState(service, kTimeoutMs, &st)) == KERN_SUCCESS)
+            kr = controlSetLoudness(service, on, argc == 4 ? std::strtod(argv[3], nullptr) : st.loudnessReference, kTimeoutMs, &status);
+        if (kr != KERN_SUCCESS || status != 0) {
+            std::fprintf(stderr, "roomcutctl: loudness failed (%d)\n", kr);
+        } else {
+            std::printf("loudness %s\n", on ? "on" : "off");
             rc = 0;
         }
     } else if (std::strcmp(cmd, "headpose") == 0 && (argc == 3 || argc == 4)) {

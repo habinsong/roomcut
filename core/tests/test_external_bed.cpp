@@ -147,12 +147,14 @@ static void test_an_unused_renderer_is_a_pure_delay() {
                       setup.headphone, setup.layout, setup.enabled, block);
         CHECK(identical, msg);
         CHECK(renderer.calls == 0, "a renderer that cannot render is never called");
-        CHECK(delayed.latencyFrames() == block && plain.latencyFrames() == 0, "latency is the block while attached, 0 otherwise");
+        CHECK(delayed.latencyFrames() == plain.latencyFrames() + block, "attaching a renderer adds its block to the latency");
+        const bool splits = setup.enabled && (!setup.headphone || setup.layout >= Upmixer::k51);
+        CHECK(splits == (plain.latencyFrames() > 0), "without one only a stage that splits the mix has a latency");
     }
 }
 
 // With the renderer in charge, the folding renderer puts the programme back
-// together: the stage outputs its input one block later.
+// together: the stage outputs its input, one block and one split later.
 static void test_the_renderer_takes_over_the_bed() {
     for (double fs : {44100.0, 48000.0, 192000.0}) {
         for (int layout : {Upmixer::k51, Upmixer::k71}) {
@@ -160,17 +162,18 @@ static void test_the_renderer_takes_over_the_bed() {
                 FoldingRenderer renderer(block);
                 SurroundStage stage;
                 configure(stage, fs, {true, layout, true, 0.0}, &renderer);
+                const std::size_t delay = stage.latencyFrames();
                 const Stereo in = programme(fs, 0.6, 0.6);
                 const Stereo out = run(stage, in);
                 double worst = 0.0;
                 const std::size_t settled = static_cast<std::size_t>(fs * 0.3);
                 for (std::size_t i = settled; i < in.left.size(); ++i) {
-                    worst = std::max(worst, static_cast<double>(std::fabs(out.left[i] - in.left[i - block])));
-                    worst = std::max(worst, static_cast<double>(std::fabs(out.right[i] - in.right[i - block])));
+                    worst = std::max(worst, static_cast<double>(std::fabs(out.left[i] - in.left[i - delay])));
+                    worst = std::max(worst, static_cast<double>(std::fabs(out.right[i] - in.right[i - delay])));
                 }
                 char msg[140];
                 std::snprintf(msg, sizeof msg, "fs %.0f layout %d block %zu: output is the input %zu frames later (worst %.2e)",
-                              fs, layout, block, block, worst);
+                              fs, layout, block, delay, worst);
                 CHECK(worst < 1.0e-4, msg);
                 CHECK(renderer.calls == in.left.size() / block, "one render call per block, not per frame");
                 CHECK(renderer.lastLayout == layout, "the renderer is told the layout");
@@ -224,7 +227,7 @@ static void test_a_block_too_large_is_not_attached() {
     configure(stage, fs, {true, Upmixer::k51, true, 0.0}, &renderer);
     const Stereo in = programme(fs, 0.2, 0.6);
     const Stereo a = run(plain, in), b = run(stage, in);
-    CHECK(stage.latencyFrames() == 0, "an oversized block is refused");
+    CHECK(stage.latencyFrames() == plain.latencyFrames(), "an oversized block is refused");
     CHECK(a.left == b.left && a.right == b.right && renderer.calls == 0, "and the stage renders as if nothing were attached");
 }
 
@@ -308,21 +311,23 @@ static void test_a_renderer_lag_is_waited_for() {
                     identical = identical && b.left[i] == a.left[i - delay] && b.right[i] == a.right[i - delay];
                 char msg[120];
                 std::snprintf(msg, sizeof msg, "block %zu lag %zu: unused, the stage only delays by %zu frames", block, lag, delay);
-                CHECK(identical && delayed.latencyFrames() == delay, msg);
+                CHECK(identical && delayed.latencyFrames() == plain.latencyFrames() + delay, msg);
             }
             for (int layout : {Upmixer::k51, Upmixer::k71}) {
                 FoldingRenderer renderer(block, true, true, lag);
                 SurroundStage stage;
                 configure(stage, fs, {true, layout, true, 0.0}, &renderer);
                 const Stereo out = run(stage, in);
+                const std::size_t late = stage.latencyFrames();
+                CHECK(late > delay, "the renderer's delay comes on top of the split's");
                 double worst = 0.0;
                 for (std::size_t i = static_cast<std::size_t>(fs * 0.3); i < in.left.size(); ++i) {
-                    worst = std::max(worst, static_cast<double>(std::fabs(out.left[i] - in.left[i - delay])));
-                    worst = std::max(worst, static_cast<double>(std::fabs(out.right[i] - in.right[i - delay])));
+                    worst = std::max(worst, static_cast<double>(std::fabs(out.left[i] - in.left[i - late])));
+                    worst = std::max(worst, static_cast<double>(std::fabs(out.right[i] - in.right[i - late])));
                 }
                 char msg[140];
                 std::snprintf(msg, sizeof msg, "block %zu lag %zu layout %d: in charge, the output is the input %zu frames later (worst %.2e)",
-                              block, lag, layout, delay, worst);
+                              block, lag, layout, late, worst);
                 CHECK(worst < 1.0e-4, msg);
             }
         }
@@ -338,7 +343,9 @@ static void test_a_renderer_lag_is_waited_for() {
     SurroundStage refused;
     configure(refused, fs, {true, Upmixer::k51, true, 0.0}, &tooSlow);
     run(refused, programme(fs, 0.1, 0.6));
-    CHECK(refused.latencyFrames() == 0 && tooSlow.calls == 0, "a renderer lagging past the limit is not attached");
+    SurroundStage alone;
+    configure(alone, fs, {true, Upmixer::k51, true, 0.0}, nullptr);
+    CHECK(refused.latencyFrames() == alone.latencyFrames() && tooSlow.calls == 0, "a renderer lagging past the limit is not attached");
 }
 
 // ChainParams::bedRenderer picks who renders: 1 keeps the built-in bed even

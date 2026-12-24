@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hotkeyObs: AnyCancellable?
     private var feedbackGeneration = 0
     private var updateTimer: Timer?
+    private var trackObs: AnyCancellable?
     private var callTimer: Timer?
     private var callObs: AnyCancellable?
     private var readingCalls = false
@@ -37,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model = vm
         } else {
             model = RoomcutViewModel()
+            model.keepTrackLevels()
         }
         super.init()
     }
@@ -72,6 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // no-ops on a live service).
             scheduleEngineStartRetry(attempt: 1)
         }
+        trackObs = monitor.$snapshot
+            .map { $0.map { PlayingTrack(title: $0.title, artist: $0.artist, album: $0.album, duration: $0.duration) } }
+            .removeDuplicates()
+            .sink { [weak self] in self?.model.trackChanged($0) }
         if AppLaunch.fixtureKind == nil { monitor.start() }
         scheduleUpdateChecks()
         watchForCalls()

@@ -13,6 +13,23 @@ public final class RoomcutViewModel: ObservableObject {
     // ON/OFF toggle. OFF means the system default is a real device and Roomcut
     // is fully out of the path.
     @Published public internal(set) var roomcutIsDefault = false
+    // The speaker angle being set, until the engine reports it.
+    @Published var pendingSpeakerAngle: Double?
+    var speakerAngleTask: Task<Void, Never>?
+    @Published public internal(set) var speakerPlacement: SpeakerPlacement?
+    var placedOutputUID: String?
+    var followedOutputUID: String?
+    @Published var pendingLoudness: Loudness?
+    var loudnessTask: Task<Void, Never>?
+    var loudnessOutputUID: String?
+    @Published var pendingLinearPhase: Bool?
+    var linearPhaseTask: Task<Void, Never>?
+    @Published var pendingTrackGain: TrackGain?
+    var trackGainTask: Task<Void, Never>?
+    var trackLevels = TrackLevelStore()
+    var playingTrack: PlayingTrack?
+    // As last sent, or to be sent (target 0).
+    var playing = TrackGain(on: false, target: 0)
     public let editor = SoundEditor()
     public let comparison = SoundComparison()
     public var preampDb: Double {
@@ -338,6 +355,7 @@ public final class RoomcutViewModel: ObservableObject {
         updateMeterDisplay(with: nextStatus, underrunActiveNow: underrunActiveNow)
 
         if plan.publishStatus { status = nextStatus }
+        followTrackGain()
         comparison.setSupported(nextStatus.supportsLevelMatch)
         // Whether the output can use head tracking also moves without a tap on
         // Speaker/Headphone: undo, an A/B switch, the engine coming back. Settle
@@ -377,6 +395,7 @@ public final class RoomcutViewModel: ObservableObject {
                 guard poller.isCurrent(cycle) else { return }
                 paramsReadFailed = false
                 clearErrorBanner()
+                adoptAutoSpace()
             } catch {
                 guard poller.isCurrent(cycle) else { return }
                 paramsReadFailed = true
@@ -400,6 +419,9 @@ public final class RoomcutViewModel: ObservableObject {
         }
         if let controls = readback.controls, !deviceWriter.blocksControls {
             applyDeviceReadback(controls)
+            followOutput(uid: request.uid, kind: controls.outputKind)
+            followLoudness(uid: request.uid, kind: controls.outputKind)
+            followSpeakerPlacement(uid: request.uid)
             poller.didReadDevice(.controls, revision: request.revision)
         }
     }

@@ -30,9 +30,19 @@ RoomcutStateReply makeStateReply(const EngineSoundState& sound, const EngineStat
     reply.capabilities = ROOMCUT_CAP_SPATIAL_PARAMS | ROOMCUT_CAP_PARAMETRIC | ROOMCUT_CAP_ANALYZER
         | ROOMCUT_CAP_VOLUME_BOOST | ROOMCUT_CAP_DYNAMICS | ROOMCUT_CAP_LEVEL_MATCH
         | ROOMCUT_CAP_DYNAMIC_EQ | ROOMCUT_CAP_VIRTUAL_ROOM | ROOMCUT_CAP_HEAD_TRACKING
-        | ROOMCUT_CAP_UPMIX | ROOMCUT_CAP_BED_RENDERER | ROOMCUT_CAP_SUSPEND_SPATIAL;
+        | ROOMCUT_CAP_UPMIX | ROOMCUT_CAP_BED_RENDERER | ROOMCUT_CAP_SUSPEND_SPATIAL
+        | ROOMCUT_CAP_SPEAKER_STAGE | ROOMCUT_CAP_LOUDNESS | ROOMCUT_CAP_LINEAR_PHASE | ROOMCUT_CAP_TRACK_GAIN;
     reply.volumeBoost = runtime.volumeBoost;
     reply.engineLatencyMs = runtime.engineLatencyMs;
+    reply.speakerAngle = runtime.speakerAngle;
+    reply.loudnessOn = runtime.loudnessOn ? 1 : 0;
+    reply.loudnessReference = runtime.loudnessReference;
+    reply.loudnessDepthDb = runtime.loudnessDepthDb;
+    reply.linearPhase = runtime.linearPhase ? 1 : 0;
+    reply.trackGainOn = runtime.trackGainOn ? 1 : 0;
+    reply.trackGainTarget = runtime.trackGainTarget;
+    reply.trackGainTrack = runtime.trackGainTrack;
+    reply.trackGainDb = runtime.trackGainDb;
     reply.bedRenderer = runtime.bedRendererAttached ? 1 : 0;
     reply.bedPersonalizedHrtf = runtime.bedPersonalizedHrtf ? 1 : 0;
     reply.bedExternalGain = runtime.bedExternalGain;

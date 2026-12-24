@@ -29,12 +29,16 @@ Roomcut est une application macOS native qui contrôle et calibre l'ensemble du 
 ## Fonctionnalités clés
 
 - **Égaliseur système global** : Égaliseur graphique 10 bandes + paramétrique 6 bandes (avec égalisation dynamique) et 5 potentiomètres macro (Bass, Warmth, Vocal, Clarity, Air).
-- **Espace stéréo (Stereo Space)** : Élargit ou resserre le signal latéral sans altérer la voix centrale (commandes Focus/Space), Crossfeed pour casque et une salle virtuelle optionnelle (Studio / Living / Hall) qui sort le son de la tête.
+- **Espace stéréo (Stereo Space)** : Élargit ou resserre le signal latéral sans altérer la voix centrale (commandes Focus/Space), Crossfeed pour casque et une salle virtuelle optionnelle (Studio / Living / Hall) qui sort le son de la tête. Surround : Auto, Ambiance, 5.1 / 7.1 au casque, Large / 3D sur deux enceintes.
 - **Comparaison A/B à niveau égalisé** : Bascule instantanée entre deux réglages avec alignement automatique de volume (pondération K) pour comparer le timbre sans biais de niveau.
 - **Room Tune** : Mesure les résonances acoustiques de la pièce via le micro de l'iPhone (Continuité) et génère des préréglages d'atténuation précis.
 - **25 préréglages intégrés** : Profils optimisés pour haut-parleurs, casques et AirPods, avec import/export de fichiers JSON personnalisés.
 - **Now Playing & Inspect** : Contrôles de lecture dans la barre des menus, paroles synchronisées via [LRCLIB](https://lrclib.net) et télémétrie audio en direct (Crête, RMS, corrélation, latence).
 - **Volume par app** : Baissez ou coupez une app sans toucher aux autres.
+- **Loudness à bas volume** : Compense les graves et les aigus que l'oreille perd quand le volume baisse, à partir d'un volume de référence propre à chaque sortie.
+- **Volume égal entre titres** : Lit chaque titre au niveau choisi (−24 à −10 LUFS). Les titres déjà écoutés démarrent au bon niveau et un album garde les écarts entre ses titres.
+- **EQ à phase linéaire** : Égalise sans décalage de phase au-dessus de l'extrême grave, avec environ 25 ms de retard.
+- **Distance des enceintes** : Règle la scène d'après la distance et l'écart des enceintes, mémorisés pour chaque sortie.
 - **Import d'égaliseur** : Chargez un fichier de mesure ou un égaliseur paramétrique AutoEq / Equalizer APO, ajusté aux six bandes.
 - **Appels** : Les effets d'espace se coupent pendant qu'un appel utilise le micro. Activé par défaut ; l'égaliseur reste.
 - **Raccourcis et liens** : Raccourcis globaux (activés par défaut) et liens `roomcut://` pour le bypass, les préréglages et la sortie. Par exemple `open roomcut://bypass/toggle` ou `open "roomcut://preset?name=Flat"`.

@@ -74,6 +74,9 @@ public final class FixtureEngineClient: @preconcurrency EngineClientProtocol {
     private var editedPresetID: String?
     private var revision: UInt32 = 1
     private var comparisonEnabled = false
+    private var loudness = (on: false, reference: 1.0)
+    private var linearPhase = false
+    private var trackGain = TrackGain(on: false, target: -16)
     private var comparisonReference: EngineParameters?
 
     public let presets: [EnginePreset] = [
@@ -161,11 +164,17 @@ public final class FixtureEngineClient: @preconcurrency EngineClientProtocol {
             | EngineStatus.analyzerCapability
             | EngineStatus.dynamicsCapability
             | EngineStatus.levelMatchCapability
+            | EngineStatus.loudnessCapability | EngineStatus.linearPhaseCapability | EngineStatus.trackGainCapability
         // The Space tab's full set of rows: room, upmix and head tracking.
         if kind == .uiSpace {
             s.capabilities |= EngineStatus.virtualRoomCapability | EngineStatus.upmixCapability
-                | EngineStatus.headTrackingCapability
+                | EngineStatus.headTrackingCapability | EngineStatus.speakerStageCapability
         }
+        s.loudnessOn = loudness.on
+        s.loudnessReference = loudness.reference
+        s.linearPhase = linearPhase
+        s.trackGainOn = trackGain.on
+        s.trackGainTarget = trackGain.target
         if let editedPresetID { s.presetId = editedPresetID }
         return s
     }
@@ -248,6 +257,13 @@ public final class FixtureEngineClient: @preconcurrency EngineClientProtocol {
             : .flat
         revision &+= 1
     }
+    public func setLoudness(_ on: Bool, reference: Double) async throws { loudness = (on, reference) }
+    public func setLinearPhase(_ on: Bool) async throws { linearPhase = on }
+    public func setTrackGain(_ gain: TrackGain) async throws -> TrackLevel {
+        trackGain = gain
+        return TrackLevel(track: 0, loudness: -70, peakDb: -120, seconds: 0)
+    }
+
     public func setBypass(_ on: Bool) async throws {
         if kind == .uiRoomTune {
             AppLaunch.traceRoomTune("engine request bypass=\(on)")

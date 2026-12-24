@@ -34,6 +34,12 @@ PersistentState EngineStateStore::load() const {
         else if (key == "dynamics") state.dynamicsLine = value;
         else if (key == "keepDefault") state.keepRoomcutDefault = value == "1";
         else if (key == "volumeBoost") state.volumeBoost = clampVolumeBoost(std::strtod(value.c_str(), nullptr));
+        else if (key == "speakerAngle") state.speakerAngle = clampSpeakerAngle(std::strtod(value.c_str(), nullptr));
+        else if (key == "loudness") state.loudness = value == "1";
+        else if (key == "linearPhase") state.linearPhase = value == "1";
+        else if (key == "trackGain") state.trackGain = value == "1";
+        else if (key == "trackGainTarget") state.trackGainTarget = clampTrackGainTarget(std::strtod(value.c_str(), nullptr));
+        else if (key == "loudnessReference") state.loudnessReference = clampLoudnessReference(std::strtod(value.c_str(), nullptr));
     }
     return state;
 }
@@ -70,6 +76,18 @@ bool EngineStateStore::save(const PersistentState& state) const {
     if (state.keepRoomcutDefault) put("keepDefault", "1");
     if (state.volumeBoost > 1) {
         if (std::fprintf(output, "volumeBoost=%.4f\n", clampVolumeBoost(state.volumeBoost)) < 0) ok = false;
+    }
+    if (state.speakerAngle > 0) {
+        if (std::fprintf(output, "speakerAngle=%.2f\n", clampSpeakerAngle(state.speakerAngle)) < 0) ok = false;
+    }
+    if (state.loudness) put("loudness", "1");
+    if (state.linearPhase) put("linearPhase", "1");
+    if (state.trackGain) put("trackGain", "1");
+    if (state.trackGainTarget != PersistentState{}.trackGainTarget) {
+        if (std::fprintf(output, "trackGainTarget=%.2f\n", clampTrackGainTarget(state.trackGainTarget)) < 0) ok = false;
+    }
+    if (state.loudnessReference < 1.0) {
+        if (std::fprintf(output, "loudnessReference=%.4f\n", clampLoudnessReference(state.loudnessReference)) < 0) ok = false;
     }
     put("preset", state.presetId);
     if (!state.presetId.empty()) put("params", state.paramsLine);

@@ -68,7 +68,7 @@ def line(pid):
     if d["room"]: kw += [f"room: {num(d['room'])}", f"amount: {num(d['amount'])}"]
     for k, name in (("width","width"),("center","center"),("damping","damping"),("cross","cross")):
         if d[k]: kw.append(f"{name}: {num(d[k])}")
-    if hp and d["surround"] >= 2:
+    if d["surround"] >= 2:
         if d["cw"] != 100: kw.append(f"centerWidth: {num(d['cw'])}")
         if d["depth"] != 50: kw.append(f"depth: {num(d['depth'])}")
     return "        make(" + ", ".join(args + kw) + "),"

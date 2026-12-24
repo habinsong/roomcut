@@ -232,11 +232,11 @@ static void test_the_chain_carries_the_renderer() {
         params.surroundType = Upmixer::k71;
         chain.setParams(params);
         chain.reset();
+        plain.setParams(params);
+        plain.reset();
         CHECK(std::fabs(chain.latencySeconds() - plain.latencySeconds() - static_cast<double>(delay) / fs) < 1e-12,
               "the chain reports the renderer's block and lag");
 
-        plain.setParams(params);
-        plain.reset();
 
         // Programme-like: the noise stops at 16 kHz (two fourth-order low-passes),
         // as music does. White noise at 768 kHz is mostly ultrasonic, which the

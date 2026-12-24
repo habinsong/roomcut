@@ -1,6 +1,7 @@
 // Every Space > Surround choice has to be something a listener can hear, on the
 // kind of programme they actually play, without being louder or duller than
-// Off. Written against the reported failure: Off, Ambience, 5.1 and 7.1 on
+// Off. On speakers the judge sits at the listener's ears (SphereEars.hpp): the
+// stage there puts out more difference signal than it wants heard. Written against the reported failure: Off, Ambience, 5.1 and 7.1 on
 // headphones and Off, Ambience and Wide on speakers "all sounded the same".
 // Measured then (six programmes): Ambience moved the interaural correlation by
 // 0.01-0.02 with no reverberant tail at all, 5.1 and 7.1 were within 0.06 of
@@ -13,6 +14,7 @@
 #include "DSPChain.hpp"
 #include "KWeightedLevel.hpp"
 #include "ProgramSignals.hpp"
+#include "SphereEars.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +32,7 @@ namespace {
 constexpr double kFs = 48000.0;
 using Stereo = programs::Stereo;
 
-struct Choice { const char* name; bool headphone; double mode, surround; };
+struct Choice { const char* name; bool headphone; double mode, surround, crosstalk = 0; };
 
 constexpr Choice kHeadphoneOff{"headphone Off", true, 1, 0};
 constexpr Choice kHeadphoneAmbience{"headphone Ambience", true, 2, 0};
@@ -39,6 +41,8 @@ constexpr Choice kHeadphone71{"headphone 7.1", true, 1, 3};
 constexpr Choice kSpeakerOff{"speaker Off", false, 0, 0};
 constexpr Choice kSpeakerAmbience{"speaker Ambience", false, 3, 0};
 constexpr Choice kSpeakerWide{"speaker Wide", false, 0, 2};
+constexpr Choice kSpeaker3D{"speaker 3D", false, 0, 3};
+constexpr Choice kSpeakerCrosstalk{"speaker Crosstalk", false, 0, 0, 100};
 
 Stereo render(const Stereo& in, const Choice& choice) {
     DSPChain chain;
@@ -46,6 +50,7 @@ Stereo render(const Stereo& in, const Choice& choice) {
     ChainParams p = ChainParams::flat();
     p.spatialMode = choice.mode;
     p.surroundType = choice.surround;
+    p.crossfeed = choice.crosstalk;
     chain.setParams(p);
     chain.reset();
     Stereo out{in.left, in.right};
@@ -57,6 +62,37 @@ Stereo render(const Stereo& in, const Choice& choice) {
         for (std::size_t k = 0; k < n; ++k) { out.left[i + k] = block[2 * k]; out.right[i + k] = block[2 * k + 1]; }
     }
     return out;
+}
+
+// At the ears of a listener between speakers at +-22 degrees.
+Stereo heard(const Stereo& s) {
+    const binaural::Ears e = sphere::hear(s.left, s.right, kFs, 22.0);
+    return {std::vector<float>(e.left.begin(), e.left.end()), std::vector<float>(e.right.begin(), e.right.end())};
+}
+
+// Largest interaural correlation within a millisecond, 250 Hz - 1.4 kHz, where
+// it decides how wide a sound is.
+double interauralCorrelation(const Stereo& s) {
+    auto band = [](const std::vector<float>& x) {
+        std::vector<double> y(x.size());
+        const double lowA = 1.0 - std::exp(-2.0 * M_PI * 1400.0 / kFs), highA = 1.0 - std::exp(-2.0 * M_PI * 250.0 / kFs);
+        double a = 0, b = 0, c = 0, d = 0;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            a += lowA * (x[i] - a); b += lowA * (a - b);
+            c += highA * (b - c); d += highA * (b - c - d);
+            y[i] = b - c - d;
+        }
+        return y;
+    };
+    const std::vector<double> l = band(s.left), r = band(s.right);
+    double ll = 0, rr = 0, best = 0;
+    for (std::size_t i = 48000; i + 64 < l.size(); ++i) { ll += l[i] * l[i]; rr += r[i] * r[i]; }
+    for (int lag = -48; lag <= 48; lag += 2) {
+        double sum = 0;
+        for (std::size_t i = 48000; i + 64 < l.size(); ++i) sum += l[i] * r[static_cast<std::size_t>(static_cast<long>(i) + lag)];
+        best = std::max(best, std::fabs(sum));
+    }
+    return best / std::sqrt(ll * rr);
 }
 
 Stereo mono(const Stereo& s) {
@@ -158,33 +194,44 @@ static void test_every_choice_is_as_loud_as_off_and_not_dull() {
     };
     for (const Programme& p : programmes) {
         const Stereo headphoneOff = render(p.audio, kHeadphoneOff), speakerOff = render(p.audio, kSpeakerOff);
-        for (const Choice& c : {kHeadphoneAmbience, kHeadphone51, kHeadphone71, kSpeakerAmbience, kSpeakerWide}) {
-            const Stereo out = render(p.audio, c);
-            const Stereo& off = c.headphone ? headphoneOff : speakerOff;
+        const Stereo heardOff = heard(speakerOff);
+        double correlation[4] = {};
+        int at = 0;
+        for (const Choice& c : {kHeadphoneAmbience, kHeadphone51, kHeadphone71, kSpeakerCrosstalk, kSpeakerAmbience, kSpeakerWide, kSpeaker3D}) {
+            const Stereo sent = render(p.audio, c);
+            const Stereo out = c.headphone ? sent : heard(sent);
+            const Stereo& off = c.headphone ? headphoneOff : heardOff;
             const double loud = loudnessDb(out) - loudnessDb(off);
             const double colour = colourationDb(out, off);
             std::printf("  %-10s %-18s level %+5.2f dB, colouration %.1f dB", p.name, c.name, loud, colour);
             char msg[160];
             std::snprintf(msg, sizeof msg, "%s %s: level %+.2f dB against Off", p.name, c.name, loud);
             CHECK(std::fabs(loud) <= 1.0, msg);
-            // The virtual speakers colour by design (their direction filters),
-            // and so does speaker Wide's difference-signal canceller at its
-            // output: it lifts the side so the acoustic crosstalk takes it back
-            // (at the ears, through AUSpatialMixer's HRTF for speakers at +-15
-            // and +-30 degrees, measured at most 3.2 dB). The reverb-only
-            // choices must not colour.
+            // The virtual speakers colour by design (their direction filters).
+            // The reverb-only choices must not.
             const double limit = c.surround >= 2 ? (c.headphone ? 5.0 : 4.0) : 3.5;
             std::snprintf(msg, sizeof msg, "%s %s: colouration %.1f dB against Off", p.name, c.name, colour);
             CHECK(colour <= limit, msg);
             if (!c.headphone) {
-                const Stereo m = mono(out), mo = mono(off);
+                const Stereo m = mono(sent), mo = mono(speakerOff);
                 const double monoLoud = loudnessDb(m) - loudnessDb(mo);
                 std::printf(", mono sum %+5.2f dB", monoLoud);
                 std::snprintf(msg, sizeof msg, "%s %s: a single speaker hears %+.2f dB", p.name, c.name, monoLoud);
-                CHECK(std::fabs(monoLoud) <= 1.0, msg);
+                // 3D turns the ambience up by 3 dB, and what the two speakers
+                // play in opposite phase is lost to a listener with only one.
+                CHECK(std::fabs(monoLoud) <= (c.surround >= 3 ? 1.5 : 1.0), msg);
+                correlation[at] = interauralCorrelation(out);
+                std::printf(", ears correlated %.2f", correlation[at++]);
             }
             std::printf("\n");
         }
+        const double plain = interauralCorrelation(heardOff);
+        std::printf("  %-10s speaker Off: ears correlated %.2f\n", p.name, plain);
+        // A podcast is one voice in the middle: there is nothing to open up.
+        if (std::string(p.name) == "podcast") continue;
+        CHECK(correlation[1] < plain - 0.03, std::string(p.name) + ": Ambience opens the sound up at the ears");
+        CHECK(correlation[2] < correlation[1], std::string(p.name) + ": Wide opens it further than Ambience");
+        CHECK(correlation[3] < plain - 0.15, std::string(p.name) + ": 3D surrounds");
     }
 }
 
@@ -193,15 +240,16 @@ static void test_the_choices_differ_where_a_listener_hears_it() {
     const double hpOff = tailDb(render(burst, kHeadphoneOff)), hpAmbience = tailDb(render(burst, kHeadphoneAmbience));
     const double hp51 = tailDb(render(burst, kHeadphone51)), hp71 = tailDb(render(burst, kHeadphone71));
     const double spAmbience = tailDb(mono(render(burst, kSpeakerAmbience))), spWide = tailDb(mono(render(burst, kSpeakerWide)));
-    const double spOff = tailDb(mono(render(burst, kSpeakerOff)));
-    std::printf("  tail after a burst: headphones Off %.1f, Ambience %.1f, 5.1 %.1f, 7.1 %.1f dB; speakers (mono sum) Off %.1f, Ambience %.1f, Wide %.1f dB\n",
-                hpOff, hpAmbience, hp51, hp71, spOff, spAmbience, spWide);
+    const double spOff = tailDb(mono(render(burst, kSpeakerOff))), sp3D = tailDb(mono(render(burst, kSpeaker3D)));
+    std::printf("  tail after a burst: headphones Off %.1f, Ambience %.1f, 5.1 %.1f, 7.1 %.1f dB; speakers (mono sum) Off %.1f, Ambience %.1f, Wide %.1f, 3D %.1f dB\n",
+                hpOff, hpAmbience, hp51, hp71, spOff, spAmbience, spWide, sp3D);
     CHECK(hpOff < -60.0 && spOff < -60.0, "Off adds no space");
     CHECK(hpAmbience > -25.0, "headphone Ambience puts an audible space around the mix");
     CHECK(hp51 > -25.0, "headphone 5.1 stands its speakers in a room");
     CHECK(hp71 > hp51 + 4.0, "headphone 7.1 is a clearly larger space than 5.1");
     CHECK(spAmbience > -25.0, "speaker Ambience is audible on a single speaker");
     CHECK(spWide > spAmbience + 3.0, "speaker Wide is a larger space than Ambience, audible on a single speaker too");
+    CHECK(sp3D > spWide, "and 3D the largest");
 
     const double offAngle = hardLeftDegrees(kHeadphoneOff), ambienceAngle = hardLeftDegrees(kHeadphoneAmbience);
     const double angle51 = hardLeftDegrees(kHeadphone51), angle71 = hardLeftDegrees(kHeadphone71);

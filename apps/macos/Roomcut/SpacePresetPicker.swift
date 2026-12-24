@@ -164,7 +164,8 @@ private struct SpacePresetList: View {
         case .off: break
         case .ambience: parts.append("Ambience")
         case .virtual51: parts.append(preset.headphone ? "5.1" : "Wide")
-        case .virtual71: parts.append("7.1")
+        case .virtual71: parts.append(preset.headphone ? "7.1" : "3D")
+        case .auto: parts.append(L("Auto", "Auto", "自動", "Auto", "Auto"))
         }
         let rooms = ["", "studio", "live", "hall"]
         let room = Int(preset.roomType.rounded())
